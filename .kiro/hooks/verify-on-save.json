@@ -1,0 +1,25 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "run-vitest-on-engine-save",
+      "description": "Run deterministic PLC and verifier tests after agent edits to engine files",
+      "trigger": "PostFileSave",
+      "matcher": "src/(plc|verifier|presets)/.*\\.ts$",
+      "action": {
+        "type": "command",
+        "command": "npm test"
+      }
+    },
+    {
+      "name": "typecheck-on-ts-save",
+      "description": "Enforce strict TypeScript compilation after agent edits",
+      "trigger": "PostFileSave",
+      "matcher": "src/.*\\.ts$",
+      "action": {
+        "type": "command",
+        "command": "npx tsc --noEmit"
+      }
+    }
+  ]
+}
