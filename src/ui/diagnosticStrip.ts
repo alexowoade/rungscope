@@ -29,10 +29,18 @@
  *   │    ├─ .rs-diag__delta-row.rs-diag__delta-row--faulty   verdict, digest, states, depth, cex
  *   │    ├─ .rs-diag__delta-row.rs-diag__delta-row--fixed
  *   │    └─ .rs-diag__delta-replay                           replay outcome text
- *   └─ div#fuzz-readout.rs-diag__panel.rs-diag__fuzz         data-status = IDLE | RUNNING | ...
- *        ├─ .rs-diag__label                                  "ADVERSARIAL FUZZ"
- *        └─ .rs-diag__fuzz-text                              fuzzTelemetryText(...), or the
- *             modifiers: --error | --unavailable              unavailable message (Req 14.9)
+ *   ├─ div#fuzz-readout.rs-diag__panel.rs-diag__fuzz         data-status = IDLE | RUNNING | ...
+ *   │    ├─ .rs-diag__label                                  "ADVERSARIAL FUZZ"
+ *   │    └─ .rs-diag__fuzz-text                              fuzzTelemetryText(...), or the
+ *   │         modifiers: --error | --unavailable              unavailable message (Req 14.9)
+ *   └─ div#fmea-panel.rs-diag__panel.rs-diag__fmea            built once and kept across renders;
+ *        │   modifier: --stale (circuit changed since the sweep)
+ *        ├─ button.rs-diag__fmea-button                      "Sensor Fault Sweep (FMEA)"
+ *        └─ table.rs-diag__fmea-table                        one row per fault: input, stuck, verdict,
+ *             tr.rs-diag__fmea-row--violation (clickable)     depth; guidance row under a violation
+ *
+ * The Blame_Readout lines of a BLAME readout carry `data-rung-index` / `data-tag`; clicking one
+ * calls `callbacks.onBlameRungClick`, and the line of `view.clickedRungIndex` gets `--selected`.
  *
  * Multi-line texts (verify and fuzz errors) keep their `\n` separators; the stylesheet should set
  * `white-space: pre-line` on `.rs-diag__bfs-text` and `.rs-diag__fuzz-text`.
@@ -41,14 +49,19 @@
  * 14.8, 14.9, 14.10, 15.1
  */
 
+import type { Program } from "../plc/index";
 import type { Preset } from "../presets/index";
+import { DEFAULT_BOUNDS, runFmeaSweep } from "../verifier/index";
+import type { CounterexampleTrace, FmeaResult, Invariant } from "../verifier/index";
 import { PALETTE } from "./palette";
 import { proofDeltaHeading } from "./proofDelta";
 import type { ProofDelta, VariantSummary } from "./proofDelta";
 import {
+  activeInvariant,
+  activeProgram,
+  activeResultKey,
   diagnosticSummary,
   fuzzTelemetryText,
-  resultKey,
   selectBlameReadout,
 } from "./session";
 import type { BlameReadout, SessionState } from "./session";
@@ -71,6 +84,21 @@ export interface DiagnosticStripView {
   readonly selectedCycleViolating: boolean;
   /** `FuzzClient.supported`; false shows the unavailable message (Requirement 14.9). */
   readonly fuzzSupported: boolean;
+  /** Rung index of the Blame_Readout line the user clicked, if any. */
+  readonly clickedRungIndex?: number;
+}
+
+/** What the FMEA panel hands to the app when the user picks a violating fault row. */
+export interface FmeaTraceSelection {
+  readonly label: string;
+  readonly trace: CounterexampleTrace;
+  readonly program: Program;
+}
+
+export interface DiagnosticCallbacks {
+  onLoadFmeaTrace?(selection: FmeaTraceSelection): void;
+  /** `tag` is the output tag (bit or Timer name) the blamed rung writes. */
+  onBlameRungClick?(rungIndex: number, tag: string): void;
 }
 
 export interface DiagnosticStripHandle {
@@ -106,6 +134,7 @@ function panel(doc: Document, id: string, className: string): HTMLElement {
 /** Creates the strip and its four panels. The caller appends `element` into `#app`. */
 export function createDiagnosticStrip(
   doc: Document = document,
+  callbacks: DiagnosticCallbacks = {},
 ): DiagnosticStripHandle {
   const root = el(doc, "section", "rs-diag");
   root.id = "diagnostic-strip";
@@ -119,15 +148,17 @@ export function createDiagnosticStrip(
     fuzz: panel(doc, "fuzz-readout", "rs-diag__fuzz"),
   };
   panels.delta.hidden = true;
-  root.append(panels.bfs, panels.blame, panels.delta, panels.fuzz);
+  const fmea = createFmeaPanel(doc, callbacks);
+  root.append(panels.bfs, panels.blame, panels.delta, panels.fuzz, fmea.element);
 
   return {
     element: root,
     render(view: DiagnosticStripView): void {
       renderBfs(doc, panels.bfs, view);
-      renderBlame(doc, panels.blame, view);
+      renderBlame(doc, panels.blame, view, callbacks);
       renderDelta(doc, panels.delta, view);
       renderFuzz(doc, panels.fuzz, view);
+      fmea.update(view);
     },
   };
 }
@@ -149,7 +180,7 @@ function renderBfs(
   const stored =
     preset === undefined
       ? undefined
-      : session.results.get(resultKey(preset.meta.id, session.variant));
+      : session.results.get(activeResultKey(session, preset));
 
   if (session.lastVerifyError !== undefined) {
     // Requirements 4.6, 4.7: validation codes/messages, or the thrown message.
@@ -182,6 +213,7 @@ function renderBlame(
   doc: Document,
   host: HTMLElement,
   view: DiagnosticStripView,
+  callbacks: DiagnosticCallbacks,
 ): void {
   const readout: BlameReadout = selectBlameReadout(view.session, view.registry);
   const label = el(doc, "div", "rs-diag__label", "CAUSAL BLAME");
@@ -193,9 +225,30 @@ function renderBlame(
     // Requirements 12.1, 12.6: summary and one line per entry, verbatim.
     children.push(el(doc, "p", "rs-diag__blame-summary", readout.summary));
     const list = el(doc, "ul", "rs-diag__blame-lines");
-    for (const line of readout.lines) {
-      list.append(el(doc, "li", "rs-diag__blame-line", line));
-    }
+    readout.lines.forEach((line, index) => {
+      const item = el(doc, "li", "rs-diag__blame-line", line);
+      const entry = readout.report.entries[index];
+      if (entry !== undefined && entry.rungIndex >= 0) {
+        const { rungIndex, tag } = entry;
+        item.dataset["rungIndex"] = String(rungIndex);
+        item.dataset["tag"] = tag;
+        item.tabIndex = 0;
+        item.setAttribute("role", "button");
+        item.classList.add("rs-diag__blame-line--clickable");
+        if (view.clickedRungIndex === rungIndex) {
+          item.classList.add("rs-diag__blame-line--selected");
+          item.setAttribute("aria-pressed", "true");
+        }
+        item.addEventListener("click", () => callbacks.onBlameRungClick?.(rungIndex, tag));
+        item.addEventListener("keydown", (event: KeyboardEvent) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            callbacks.onBlameRungClick?.(rungIndex, tag);
+          }
+        });
+      }
+      list.append(item);
+    });
     children.push(list);
   }
 
@@ -313,4 +366,118 @@ function renderFuzz(
     host.dataset["status"] = telemetry.status;
   }
   host.replaceChildren(label, text);
+}
+
+// ---------------------------------------------------------------------------
+// Sensor Fault Sweep (FMEA) panel (Requirements 6.1-6.6)
+// ---------------------------------------------------------------------------
+
+export const FMEA_BUTTON_LABEL = "Sensor Fault Sweep (FMEA)";
+
+interface FmeaSweep {
+  readonly result: FmeaResult;
+  /** The Program the sweep ran on; a different active Program marks the table stale. */
+  readonly program: Program;
+  readonly invariant: Invariant;
+}
+
+/** Built once and kept across renders, so the table survives scrubbing and re-rendering. */
+function createFmeaPanel(
+  doc: Document,
+  callbacks: DiagnosticCallbacks,
+): { readonly element: HTMLElement; update(view: DiagnosticStripView): void } {
+  const host = panel(doc, "fmea-panel", "rs-diag__fmea");
+  const label = el(doc, "div", "rs-diag__label", "SENSOR FAULT SWEEP");
+  const button = el(doc, "button", "rs-diag__fmea-button", FMEA_BUTTON_LABEL);
+  button.type = "button";
+  const output = el(doc, "div", "rs-diag__fmea-output");
+  host.append(label, button, output);
+
+  let latest: DiagnosticStripView | undefined;
+  let sweep: FmeaSweep | undefined;
+
+  function current(): { program: Program; invariant: Invariant } | undefined {
+    if (latest === undefined) return undefined;
+    const preset = latest.registry[latest.session.presetIndex];
+    if (preset === undefined) return undefined;
+    return {
+      program: activeProgram(latest.session, preset),
+      invariant: activeInvariant(latest.session, preset),
+    };
+  }
+
+  function showSweep(done: FmeaSweep): void {
+    if (!done.result.ok) {
+      output.replaceChildren(
+        el(doc, "p", "rs-diag__fmea-error", done.result.errors.map((e) => `${e.code}: ${e.message}`).join("\n")),
+      );
+      return;
+    }
+    const table = el(doc, "table", "rs-diag__fmea-table");
+    const head = el(doc, "tr", "rs-diag__fmea-head");
+    for (const name of ["Input", "Stuck", "Verdict", "Depth"]) head.append(el(doc, "th", "", name));
+    table.append(head);
+    for (const row of done.result.rows) {
+      const tr = el(doc, "tr", "rs-diag__fmea-row");
+      const violation = row.verdict === "VIOLATION";
+      tr.classList.add(violation ? "rs-diag__fmea-row--violation" : "rs-diag__fmea-row--ok");
+      tr.dataset["input"] = row.input;
+      tr.dataset["stuck"] = String(row.stuck);
+      tr.dataset["verdict"] = row.verdict;
+      for (const cell of [row.input, `stuck-at-${row.stuck}`, row.verdict, String(row.depthReached)]) {
+        tr.append(el(doc, "td", "", cell));
+      }
+      table.append(tr);
+      if (violation && row.counterexample !== undefined && row.faultedProgram !== undefined) {
+        const trace = row.counterexample;
+        const faulted = row.faultedProgram;
+        const pick = (): void =>
+          callbacks.onLoadFmeaTrace?.({
+            label: `${row.input} stuck-at-${row.stuck}`,
+            trace,
+            program: faulted,
+          });
+        tr.tabIndex = 0;
+        tr.setAttribute("role", "button");
+        tr.addEventListener("click", pick);
+        tr.addEventListener("keydown", (event: KeyboardEvent) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            pick();
+          }
+        });
+        const guidance = el(doc, "tr", "rs-diag__fmea-guidance");
+        const cell = el(doc, "td", "", row.wiringGuidance);
+        cell.colSpan = 4;
+        guidance.append(cell);
+        table.append(guidance);
+      }
+    }
+    output.replaceChildren(table);
+  }
+
+  button.addEventListener("click", () => {
+    const now = current();
+    if (now === undefined) return;
+    sweep = {
+      result: runFmeaSweep(now.program, now.invariant, DEFAULT_BOUNDS),
+      program: now.program,
+      invariant: now.invariant,
+    };
+    showSweep(sweep);
+    host.classList.remove("rs-diag__fmea--stale");
+  });
+
+  return {
+    element: host,
+    update(view: DiagnosticStripView): void {
+      latest = view;
+      const now = current();
+      const stale =
+        sweep !== undefined &&
+        now !== undefined &&
+        (sweep.program !== now.program || sweep.invariant !== now.invariant);
+      host.classList.toggle("rs-diag__fmea--stale", stale);
+    },
+  };
 }

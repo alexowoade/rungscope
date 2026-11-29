@@ -21,8 +21,15 @@
  * 14.4, 14.5, 14.7, 14.8, 14.10, 15.1, 15.2, 15.3, 15.4, 15.5, 15.6, 15.7, 15.9, 17.2
  */
 
-import { circuitDigest } from "../plc/index";
-import type { Program, ValidationError } from "../plc/index";
+import { circuitDigest, parseIlToCircuit } from "../plc/index";
+import type {
+  Contact,
+  ContactElement,
+  Program,
+  Rung,
+  SeriesPath,
+  ValidationError,
+} from "../plc/index";
 import type { Preset } from "../presets/index";
 import {
   analyzeBlame,
@@ -52,7 +59,7 @@ import { computeProofDelta } from "./proofDelta";
 import type { ProofDelta } from "./proofDelta";
 
 export type Variant = "FAULTY" | "FIXED";
-export type TimelineSource = "NONE" | "BFS" | "FUZZ" | "FIXED_REPLAY";
+export type TimelineSource = "NONE" | "BFS" | "FUZZ" | "FIXED_REPLAY" | "FMEA";
 export type FuzzStatus =
   "IDLE" | "RUNNING" | "VIOLATION_FOUND" | "NO_VIOLATION_FOUND" | "ERROR";
 
@@ -61,6 +68,28 @@ export interface ActiveTimeline {
   readonly variant: Variant;
   /** Length N; an empty array means N = 0. */
   readonly steps: CounterexampleTrace;
+  /** `FMEA` only: the faulted Program the steps were produced from, shown instead of the active one. */
+  readonly program?: Program;
+  /** `FMEA` only: the "input stuck-at-v" label shown with the scrubber. */
+  readonly label?: string;
+}
+
+/**
+ * Contacts bypassed by the live editor, keyed by rung id. Each set holds canonical contact
+ * ordinals: the left-to-right, depth-first position within the rung of `ActiveCircuit.shadow`.
+ */
+export type BypassMap = ReadonlyMap<string, ReadonlySet<number>>;
+
+/**
+ * The working Circuit once the user has edited, applied IL, or loaded a share link.
+ * `shadow` keeps bypassed contacts in place (so they can be drawn as ghosts and restored);
+ * `program` is `shadow` with those contacts removed and is what every verifier and panel uses.
+ */
+export interface ActiveCircuit {
+  readonly program: Program;
+  readonly shadow: Program;
+  readonly bypassed: BypassMap;
+  readonly invariant: Invariant;
 }
 
 export interface StoredVerificationResult {
@@ -105,6 +134,8 @@ export interface SessionState {
   readonly fuzzTelemetry: FuzzTelemetry;
   readonly proofDelta?: ProofDelta;
   readonly lastVerifyError?: VerifyError;
+  /** Present exactly while the displayed Circuit differs from the Preset's (badge: MODIFIED). */
+  readonly activeCircuit?: ActiveCircuit;
 }
 
 /** The only fuzz seed the instrument uses (Requirement 14.4). */
@@ -130,7 +161,33 @@ export type SessionCommand =
       readonly requestId: string;
       readonly message: string;
     }
-  | { readonly type: "FUZZ_TICK"; readonly nowMs: number };
+  | { readonly type: "FUZZ_TICK"; readonly nowMs: number }
+  /** Cycles XIC -> XIO -> BYPASS -> XIC; a bypassed (ghost) contact returns as XIC. */
+  | {
+      readonly type: "CYCLE_CONTACT";
+      readonly rungId: string;
+      /** Canonical ordinal within the rung (see `BypassMap`). */
+      readonly contactOrdinal: number;
+    }
+  | {
+      readonly type: "MOVE_RUNG";
+      readonly rungId: string;
+      readonly direction: "UP" | "DOWN";
+    }
+  | { readonly type: "APPLY_IL"; readonly text: string }
+  | { readonly type: "RESET_EDITS" }
+  | {
+      readonly type: "LOAD_CIRCUIT";
+      readonly program: Program;
+      readonly invariant: Invariant;
+    }
+  | { readonly type: "SHARE_LINK_ERROR"; readonly message: string }
+  | {
+      readonly type: "LOAD_FMEA_TRACE";
+      readonly trace: CounterexampleTrace;
+      readonly program: Program;
+      readonly label: string;
+    };
 
 /**
  * The payload of a fuzz request: what `fuzzProgram` is called with inside the Worker.
@@ -158,6 +215,27 @@ export interface SessionCommandOptions {
 /** Key of `SessionState.results` (Requirement 4.8). */
 export function resultKey(presetId: string, variant: Variant): string {
   return `${presetId}:${variant}`;
+}
+
+/** The Program every panel shows: the edited Circuit if any, else the Preset's Variant. */
+export function activeProgram(state: SessionState, preset: Preset): Program {
+  if (state.activeCircuit !== undefined) return state.activeCircuit.program;
+  return state.variant === "FIXED" ? preset.fixed : preset.faulty;
+}
+
+export function activeInvariant(state: SessionState, preset: Preset): Invariant {
+  return state.activeCircuit?.invariant ?? preset.invariant;
+}
+
+/** "MODIFIED" while an edited Circuit is active, else the Preset title. */
+export function presetBadgeText(state: SessionState, preset: Preset): string {
+  return state.activeCircuit === undefined ? preset.meta.title : "MODIFIED";
+}
+
+/** Key of the stored result for the displayed Circuit (edits get their own slot). */
+export function activeResultKey(state: SessionState, preset: Preset): string {
+  const key = resultKey(preset.meta.id, state.variant);
+  return state.activeCircuit === undefined ? key : `${key}:MODIFIED`;
 }
 
 function idleFuzzTelemetry(): FuzzTelemetry {
@@ -239,6 +317,33 @@ export function applySessionCommand(
       return applyFuzzFailure(state, command.requestId, command.message);
     case "FUZZ_TICK":
       return applyFuzzTick(state, command.nowMs);
+    case "CYCLE_CONTACT":
+      return applyCycleContact(state, registry, command, options);
+    case "MOVE_RUNG":
+      return applyMoveRung(state, registry, command, options);
+    case "APPLY_IL":
+      return applyIl(state, registry, command.text, options);
+    case "RESET_EDITS":
+      return applyResetEdits(state, registry, options);
+    case "LOAD_CIRCUIT":
+      return applyLoadCircuit(state, registry, command, options);
+    case "SHARE_LINK_ERROR":
+      return {
+        ...state,
+        lastVerifyError: { kind: "VALIDATION", message: command.message },
+      };
+    case "LOAD_FMEA_TRACE":
+      return {
+        ...state,
+        fuzzTelemetry: idleFuzzTelemetry(),
+        activeTimeline: {
+          source: "FMEA",
+          variant: state.variant,
+          steps: command.trace,
+          program: command.program,
+          label: command.label,
+        },
+      };
   }
 }
 
@@ -264,8 +369,8 @@ export function buildFuzzRequest(
     throw new RangeError(`No Preset at index ${state.presetIndex}.`);
   }
   return {
-    program: state.variant === "FAULTY" ? preset.faulty : preset.fixed,
-    invariant: preset.invariant,
+    program: activeProgram(state, preset),
+    invariant: activeInvariant(state, preset),
     config: {
       seed: FUZZ_SEED,
       runs: DEFAULT_FUZZ_RUNS,
@@ -413,7 +518,11 @@ function applyFuzzResult(
   };
 
   const preset = registry[state.presetIndex];
-  if (state.variant !== "FAULTY" || preset === undefined) {
+  if (
+    state.variant !== "FAULTY" ||
+    preset === undefined ||
+    state.activeCircuit !== undefined
+  ) {
     return { ...state, fuzzTelemetry, activeTimeline };
   }
   const lastFaultyFindings = new Map(state.lastFaultyFindings);
@@ -437,23 +546,34 @@ function applyRunVerify(
 ): SessionState {
   const preset = registry[state.presetIndex];
   if (preset === undefined) return state;
-  const program = state.variant === "FAULTY" ? preset.faulty : preset.fixed;
+  const modified = state.activeCircuit !== undefined;
 
   const run = runBfs(
-    program,
-    preset.invariant,
+    activeProgram(state, preset),
+    activeInvariant(state, preset),
     options.bounds ?? DEFAULT_BOUNDS,
   );
   if (!run.ok) return { ...state, lastVerifyError: run.error };
   const { stored, outcomeTrace } = run;
 
   const results = new Map(state.results);
-  results.set(resultKey(preset.meta.id, state.variant), stored);
+  results.set(activeResultKey(state, preset), stored);
 
   const { lastVerifyError: _cleared, ...rest } = state;
   void _cleared;
 
-  if (stored.receipt.verdict === "VIOLATION" && state.variant === "FAULTY") {
+  const violated = stored.receipt.verdict === "VIOLATION";
+  if (modified) {
+    // An edited Circuit always replaces the timeline: a stale counterexample must not linger.
+    return {
+      ...rest,
+      results,
+      activeTimeline: violated
+        ? { source: "BFS", variant: state.variant, steps: outcomeTrace }
+        : emptyTimeline(state.variant),
+    };
+  }
+  if (violated && state.variant === "FAULTY") {
     const lastFaultyFindings = new Map(state.lastFaultyFindings);
     lastFaultyFindings.set(preset.meta.id, {
       trace: outcomeTrace,
@@ -635,6 +755,283 @@ function applyToggleFix(
 }
 
 // ---------------------------------------------------------------------------
+// Live editor, IL apply, and share-link load
+//
+// Every edit installs a new `activeCircuit`, cancels any fuzz run, drops the Proof_Delta (it
+// describes the Preset pair), and re-runs `verifyProgramBFS` exactly as `RUN_VERIFY` does.
+// `SELECT_PRESET` and `TOGGLE_FIX` build their state from scratch, so they discard the edit.
+// ---------------------------------------------------------------------------
+
+const NO_BYPASS: BypassMap = new Map();
+
+/** Rebuilds a series path, visiting contacts in canonical (left-to-right, depth-first) order. */
+function rewriteSeries(
+  path: SeriesPath,
+  counter: { n: number },
+  visit: (contact: Contact, ordinal: number) => Contact | "REMOVE",
+): SeriesPath {
+  const elements: ContactElement[] = [];
+  for (const element of path.elements) {
+    if (element.type === "branch") {
+      elements.push({
+        type: "branch",
+        branch: {
+          paths: element.branch.paths.map((p) => rewriteSeries(p, counter, visit)),
+        },
+      });
+      continue;
+    }
+    const ordinal = counter.n;
+    counter.n += 1;
+    const result = visit(element.contact, ordinal);
+    if (result === "REMOVE") continue;
+    elements.push(
+      result === element.contact ? element : { type: "contact", contact: result },
+    );
+  }
+  return { elements };
+}
+
+function rewriteRung(
+  rung: Rung,
+  visit: (contact: Contact, ordinal: number) => Contact | "REMOVE",
+): Rung {
+  return {
+    ...rung,
+    network: { path: rewriteSeries(rung.network.path, { n: 0 }, visit) },
+  };
+}
+
+/** `shadow` without its bypassed contacts. Returns `shadow` itself when nothing is bypassed. */
+function effectiveProgram(shadow: Program, bypassed: BypassMap): Program {
+  if (bypassed.size === 0) return shadow;
+  return {
+    ...shadow,
+    rungs: shadow.rungs.map((rung) => {
+      const set = bypassed.get(rung.id);
+      return set === undefined || set.size === 0
+        ? rung
+        : rewriteRung(rung, (contact, ordinal) =>
+            set.has(ordinal) ? "REMOVE" : contact,
+          );
+    }),
+  };
+}
+
+function circuitOf(
+  shadow: Program,
+  bypassed: BypassMap,
+  invariant: Invariant,
+): ActiveCircuit {
+  return {
+    program: effectiveProgram(shadow, bypassed),
+    shadow,
+    bypassed,
+    invariant,
+  };
+}
+
+/** The editable Circuit: the active one, or the displayed Preset Variant as a starting point. */
+function editableCircuit(state: SessionState, preset: Preset): ActiveCircuit {
+  return (
+    state.activeCircuit ??
+    circuitOf(activeProgram(state, preset), NO_BYPASS, preset.invariant)
+  );
+}
+
+/** Installs `circuit` as the active Circuit and re-verifies it. */
+function installAndVerify(
+  state: SessionState,
+  registry: readonly Preset[],
+  circuit: ActiveCircuit,
+  options: SessionCommandOptions,
+): SessionState {
+  const { proofDelta: _delta, lastVerifyError: _error, ...rest } = state;
+  void _delta;
+  void _error;
+  return applyRunVerify(
+    {
+      ...rest,
+      activeCircuit: circuit,
+      fuzzTelemetry: idleFuzzTelemetry(),
+      activeTimeline: emptyTimeline(state.variant),
+    },
+    registry,
+    options,
+  );
+}
+
+function applyCycleContact(
+  state: SessionState,
+  registry: readonly Preset[],
+  command: { readonly rungId: string; readonly contactOrdinal: number },
+  options: SessionCommandOptions,
+): SessionState {
+  const preset = registry[state.presetIndex];
+  if (preset === undefined) return state;
+  const circuit = editableCircuit(state, preset);
+  const rung = circuit.shadow.rungs.find((r) => r.id === command.rungId);
+  if (rung === undefined) return state;
+
+  const wasBypassed =
+    circuit.bypassed.get(command.rungId)?.has(command.contactOrdinal) === true;
+  let found = false;
+  let becomesBypassed = false;
+  const edited = rewriteRung(rung, (contact, ordinal) => {
+    if (ordinal !== command.contactOrdinal) return contact;
+    found = true;
+    if (wasBypassed) return { kind: "XIC", ref: contact.ref };
+    if (contact.kind === "XIC") return { kind: "XIO", ref: contact.ref };
+    becomesBypassed = true; // XIO -> BYPASS: the shadow keeps the XIO until it is restored
+    return contact;
+  });
+  if (!found) return state;
+
+  const shadow: Program = {
+    ...circuit.shadow,
+    rungs: circuit.shadow.rungs.map((r) => (r === rung ? edited : r)),
+  };
+  const set = new Set(circuit.bypassed.get(command.rungId) ?? []);
+  if (wasBypassed) set.delete(command.contactOrdinal);
+  if (becomesBypassed) set.add(command.contactOrdinal);
+  const bypassed = new Map(circuit.bypassed);
+  if (set.size === 0) bypassed.delete(command.rungId);
+  else bypassed.set(command.rungId, set);
+
+  return installAndVerify(
+    state,
+    registry,
+    circuitOf(shadow, bypassed, circuit.invariant),
+    options,
+  );
+}
+
+function applyMoveRung(
+  state: SessionState,
+  registry: readonly Preset[],
+  command: { readonly rungId: string; readonly direction: "UP" | "DOWN" },
+  options: SessionCommandOptions,
+): SessionState {
+  const preset = registry[state.presetIndex];
+  if (preset === undefined) return state;
+  const circuit = editableCircuit(state, preset);
+  const from = circuit.shadow.rungs.findIndex((r) => r.id === command.rungId);
+  const to = command.direction === "UP" ? from - 1 : from + 1;
+  const a = circuit.shadow.rungs[from];
+  const b = circuit.shadow.rungs[to];
+  if (a === undefined || b === undefined) return state;
+
+  const rungs = [...circuit.shadow.rungs];
+  rungs[from] = b;
+  rungs[to] = a;
+  return installAndVerify(
+    state,
+    registry,
+    circuitOf({ ...circuit.shadow, rungs }, circuit.bypassed, circuit.invariant),
+    options,
+  );
+}
+
+function applyIl(
+  state: SessionState,
+  registry: readonly Preset[],
+  text: string,
+  options: SessionCommandOptions,
+): SessionState {
+  const parsed = parseIlToCircuit(text);
+  if (!parsed.ok) return state; // The drawer shows the errors; the Circuit stays unchanged.
+  return installAndVerify(
+    state,
+    registry,
+    circuitOf(parsed.program, NO_BYPASS, parsed.invariant),
+    options,
+  );
+}
+
+function applyResetEdits(
+  state: SessionState,
+  registry: readonly Preset[],
+  options: SessionCommandOptions,
+): SessionState {
+  if (state.activeCircuit === undefined) return state;
+  const {
+    activeCircuit: _circuit,
+    proofDelta: _delta,
+    lastVerifyError: _error,
+    ...rest
+  } = state;
+  void _circuit;
+  void _delta;
+  void _error;
+  const preset = registry[state.presetIndex];
+  const pristine: SessionState = {
+    ...rest,
+    fuzzTelemetry: idleFuzzTelemetry(),
+    activeTimeline: emptyTimeline(state.variant),
+  };
+  if (preset === undefined) return pristine;
+
+  // Edits only ever write the `:MODIFIED` result slot, so a stored result for the Preset Variant
+  // is still the pristine receipt: reuse it (same digest, same elapsedMs) instead of re-running.
+  const stored = state.results.get(resultKey(preset.meta.id, state.variant));
+
+  if (state.variant === "FIXED") {
+    // Rebuild the FIXED view exactly as `TOGGLE_FIX` does: FIXED_REPLAY timeline and Proof_Delta.
+    const rebuilt = applyToggleFix({ ...pristine, variant: "FAULTY" }, registry);
+    return rebuilt.variant === "FIXED" ? rebuilt : pristine;
+  }
+
+  if (stored === undefined) return applyRunVerify(pristine, registry, options);
+  const finding = state.lastFaultyFindings.get(preset.meta.id);
+  return finding === undefined
+    ? pristine
+    : {
+        ...pristine,
+        activeTimeline: { source: finding.source, variant: "FAULTY", steps: finding.trace },
+      };
+}
+
+/**
+ * `LOAD_CIRCUIT` (share link): a Circuit equal to a Preset Variant selects that Preset and
+ * Variant unmodified; anything else becomes an edited Circuit. Either way it is verified.
+ */
+function applyLoadCircuit(
+  state: SessionState,
+  registry: readonly Preset[],
+  command: { readonly program: Program; readonly invariant: Invariant },
+  options: SessionCommandOptions,
+): SessionState {
+  const digest = circuitDigest(command.program);
+  const invariantText = renderInvariant(command.invariant);
+  for (let presetIndex = 0; presetIndex < registry.length; presetIndex += 1) {
+    const preset = registry[presetIndex];
+    if (preset === undefined || renderInvariant(preset.invariant) !== invariantText) continue;
+    for (const variant of ["FAULTY", "FIXED"] as const) {
+      const program = variant === "FIXED" ? preset.fixed : preset.faulty;
+      if (circuitDigest(program) !== digest) continue;
+      return applyRunVerify(
+        {
+          presetIndex,
+          variant,
+          activeTimeline: emptyTimeline(variant),
+          results: state.results,
+          lastFaultyFindings: state.lastFaultyFindings,
+          fuzzTelemetry: idleFuzzTelemetry(),
+        },
+        registry,
+        options,
+      );
+    }
+  }
+  return installAndVerify(
+    state,
+    registry,
+    circuitOf(command.program, NO_BYPASS, command.invariant),
+    options,
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Blame readout selectors (Requirements 12.1-12.6)
 // ---------------------------------------------------------------------------
 
@@ -700,18 +1097,17 @@ export function selectBlameReadout(
   if (timeline.source === "NONE" || preset === undefined) {
     return { kind: "INFO", text: NO_VIOLATION_TEXT };
   }
-  const invariant = preset.invariant;
+  const invariant = activeInvariant(state, preset);
 
   switch (timeline.source) {
     case "BFS": {
-      const stored = state.results.get(
-        resultKey(preset.meta.id, timeline.variant),
-      );
+      const stored = state.results.get(activeResultKey(state, preset));
       return blameReadoutOf(
         stored?.blame ?? analyzeBlame(timeline.steps, invariant),
       );
     }
     case "FUZZ":
+    case "FMEA":
       return blameReadoutOf(analyzeBlame(timeline.steps, invariant));
     case "FIXED_REPLAY": {
       const firstViolation = timeline.steps.findIndex(
@@ -859,7 +1255,7 @@ export function isExportDisabled(
 ): boolean {
   const preset = registry[state.presetIndex];
   if (preset === undefined) return true;
-  return !state.results.has(resultKey(preset.meta.id, state.variant));
+  return !state.results.has(activeResultKey(state, preset));
 }
 
 /** Diagnostic_Strip content for one Verification_Receipt (Requirements 4.2, 4.3). */

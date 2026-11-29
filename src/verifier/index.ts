@@ -43,3 +43,6 @@ export type { FuzzConfig, FuzzErrorResult, FuzzOutcome, FuzzResult } from './fuz
 
 export { defaultClock } from './clock';
 export type { Clock } from './clock';
+
+export { buildFaultedProgram, faultCases, runFmeaSweep } from './fmea';
+export type { FaultCase, FaultMatrixRow, FmeaResult } from './fmea';

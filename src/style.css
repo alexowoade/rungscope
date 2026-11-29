@@ -402,6 +402,31 @@ body {
   color: var(--rs-warning);
   border-color: var(--rs-warning);
 }
+.rs-bezel__preset-badge {
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--rs-dim-phosphor);
+  border: 1px solid var(--rs-dim-phosphor);
+  border-radius: 2px;
+  white-space: nowrap;
+}
+.rs-bezel__preset-badge[data-modified='true'] {
+  color: var(--rs-warning);
+  border-color: var(--rs-warning);
+}
+.rs-bezel__share-fallback {
+  width: 18em;
+  max-width: 100%;
+  font: inherit;
+  font-size: 11px;
+  color: var(--rs-phosphor);
+  background-color: var(--rs-crt-glass);
+  border: 1px solid var(--rs-phosphor);
+  border-radius: 2px;
+}
+
 .rs-bezel__digest[data-variant='FIXED'] {
   color: var(--rs-phosphor);
   border-color: var(--rs-phosphor);
@@ -509,6 +534,23 @@ body {
   list-style: none;
 }
 
+.rs-plant__mimic {
+  flex: 0 1 260px;
+  min-width: 0;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  background-color: var(--rs-crt-glass);
+  border: 1px solid var(--rs-dim-phosphor);
+  border-radius: 2px;
+}
+
+.rs-mimic {
+  display: block;
+  width: 100%;
+  height: 80px;
+}
+
 .rs-plant__row {
   display: flex;
   align-items: center;
@@ -567,6 +609,9 @@ body {
 @media (prefers-reduced-motion: no-preference) {
   .rs-plant__banner--danger .rs-plant__banner-heading {
     animation: rs-danger-pulse 1.2s steps(2, end) infinite;
+  }
+  .rs-mimic__hot {
+    animation: rs-danger-pulse 0.6s steps(2, end) infinite;
   }
 }
 
@@ -632,6 +677,107 @@ body {
   box-shadow: 0 2px 6px var(--rs-edge-lo);
   pointer-events: none;
   white-space: normal;
+}
+
+/* Highlight band over the rung picked in the Causal Blame readout; positioned inline by app.ts. */
+.rs-ladder__rung-marker {
+  position: absolute;
+  z-index: 2;
+  box-sizing: border-box;
+  border: 2px solid var(--rs-warning);
+  background-color: rgba(255, 176, 0, 0.08);
+  box-shadow: 0 0 10px var(--rs-warning);
+  pointer-events: none;
+}
+.rs-ladder__rung-marker[hidden] {
+  display: none;
+}
+
+/* Per-rung scan-order buttons over the label gutter; only the buttons take pointer events. */
+.rs-ladder__reorder {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.rs-ladder__reorder-group {
+  position: absolute;
+  display: flex;
+  gap: 2px;
+  pointer-events: auto;
+}
+.rs-ladder__move,
+.rs-il__toggle,
+.rs-il__apply {
+  font: inherit;
+  font-size: 10px;
+  color: var(--rs-phosphor);
+  background-color: var(--rs-bezel-dark);
+  border: 1px solid var(--rs-dim-phosphor);
+  border-radius: 2px;
+  cursor: pointer;
+}
+.rs-ladder__move {
+  width: 20px;
+  height: 18px;
+  padding: 0;
+  line-height: 1;
+}
+.rs-ladder__move:hover:not(:disabled),
+.rs-il__toggle:hover,
+.rs-il__apply:hover {
+  border-color: var(--rs-phosphor);
+  box-shadow: var(--rs-glow);
+}
+.rs-ladder__move:disabled {
+  color: var(--rs-dim-phosphor);
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.rs-ladder__canvas {
+  cursor: pointer;
+}
+
+/* IL Code drawer (collapsed by default). */
+.rs-il {
+  margin-top: 8px;
+}
+.rs-il__toggle {
+  padding: 3px 8px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.rs-il__body {
+  margin-top: 4px;
+}
+.rs-il__text {
+  display: block;
+  width: 100%;
+  min-height: 120px;
+  box-sizing: border-box;
+  padding: 6px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--rs-phosphor);
+  background-color: var(--rs-bezel-dark);
+  border: 1px solid var(--rs-dim-phosphor);
+  border-radius: 2px;
+  resize: vertical;
+}
+.rs-il__apply {
+  margin-top: 4px;
+  padding: 3px 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+.rs-il__errors {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  font-size: 12px;
+  color: var(--rs-fault);
+}
+.rs-il__errors:empty {
+  display: none;
 }
 
 .rs-ladder__fallback,
@@ -899,6 +1045,65 @@ body {
 }
 .rs-diag__blame-line {
   overflow-wrap: anywhere;
+}
+
+/* Blame lines are clickable (cross-highlight); the clicked one is outlined. */
+.rs-diag__blame-line--clickable {
+  cursor: pointer;
+}
+.rs-diag__blame-line--clickable:hover {
+  color: var(--rs-warning);
+}
+.rs-diag__blame-line--selected {
+  color: var(--rs-warning);
+  outline: 1px solid var(--rs-warning);
+}
+
+/* Sensor Fault Sweep (FMEA) panel. */
+.rs-diag__fmea {
+  flex-grow: 1.6;
+}
+.rs-diag__fmea-output {
+  margin-top: 4px;
+  font-size: 11px;
+}
+.rs-diag__fmea-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.rs-diag__fmea-table th {
+  text-align: left;
+  color: var(--rs-dim-phosphor);
+  font-weight: 400;
+}
+.rs-diag__fmea-table td,
+.rs-diag__fmea-table th {
+  padding: 1px 6px 1px 0;
+  overflow-wrap: anywhere;
+}
+.rs-diag__fmea-row--violation {
+  color: var(--rs-fault);
+  cursor: pointer;
+}
+.rs-diag__fmea-row--violation:hover {
+  background-color: var(--rs-bezel-dark);
+}
+.rs-diag__fmea-guidance {
+  color: var(--rs-warning);
+}
+.rs-diag__fmea-error {
+  margin: 0;
+  color: var(--rs-fault);
+  white-space: pre-line;
+}
+.rs-diag__fmea--stale .rs-diag__fmea-output {
+  opacity: 0.45;
+}
+.rs-diag__fmea--stale::after {
+  content: 'STALE: circuit changed since the sweep';
+  display: block;
+  font-size: 10px;
+  color: var(--rs-warning);
 }
 
 /* Proof_Delta_Banner: FIX HOLDS (phosphor) / FIX FAILS (fault red). */

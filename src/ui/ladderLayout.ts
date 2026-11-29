@@ -30,8 +30,14 @@ import type { PlantMapping } from './plantMapping';
  */
 export interface SymbolBox {
   readonly rungIndex: number;
-  readonly kind: 'contact' | 'output';
+  /** `ghost` is a bypassed contact: drawn dashed, always passes power, and has no trace entry. */
+  readonly kind: 'contact' | 'output' | 'ghost';
   readonly contactIndex?: number;
+  /**
+   * `contact` and `ghost` boxes: the contact's canonical ordinal within the rung (left to right,
+   * depth first, ghosts included). The live editor addresses contacts by it.
+   */
+  readonly ordinal?: number;
   readonly outputIndex?: number;
   readonly x: number;
   readonly y: number;
@@ -404,7 +410,12 @@ interface RungContext {
   readonly dims: BoxDims;
   readonly boxes: SymbolBox[];
   readonly wires: WireSegment[];
+  /** Canonical ordinals of this rung's bypassed contacts. */
+  readonly ghosts: ReadonlySet<number>;
+  /** Next trace index: counts real contacts only. */
   nextContact: number;
+  /** Next canonical ordinal: counts every contact, ghosts included. */
+  nextOrdinal: number;
 }
 
 interface Placed {
@@ -437,13 +448,36 @@ function placePath(ctx: RungContext, path: SeriesPath, x: number, y: number, inp
   let cur = input;
   for (const element of path.elements) {
     if (element.type === 'contact') {
+      const ordinal = ctx.nextOrdinal;
+      ctx.nextOrdinal += 1;
+      const boxX = cx + M.hGap / 2;
+      if (ctx.ghosts.has(ordinal)) {
+        // Bypassed: a dashed stub that never changes whether power reaches the next element.
+        ctx.boxes.push({
+          rungIndex: ctx.rungIndex,
+          kind: 'ghost',
+          ordinal,
+          x: boxX,
+          y: y + M.vGap / 2,
+          width: ctx.dims.contactW,
+          height: M.boxHeight,
+          mnemonic: '- -',
+          tagLabel: formatTagRef(element.contact.ref),
+        });
+        ctx.wires.push(makeWire(ctx.rungIndex, cx, midY, boxX, midY, cur));
+        ctx.wires.push(
+          makeWire(ctx.rungIndex, boxX + ctx.dims.contactW, midY, cx + ctx.dims.cellW, midY, cur),
+        );
+        cx += ctx.dims.cellW;
+        continue;
+      }
       const contactIndex = ctx.nextContact;
       ctx.nextContact += 1;
-      const boxX = cx + M.hGap / 2;
       ctx.boxes.push({
         rungIndex: ctx.rungIndex,
         kind: 'contact',
         contactIndex,
+        ordinal,
         x: boxX,
         y: y + M.vGap / 2,
         width: ctx.dims.contactW,
@@ -533,7 +567,15 @@ function outputTagLabel(output: OutputInstruction): string {
  * to right with Branch paths stacked; outputs stacked at the right end of each rung.
  * One symbol box per Contact and per Output_Instruction; boxes never overlap.
  */
-export function computeLadderLayout(program: Program, mapping: PlantMapping = []): LadderLayout {
+export function computeLadderLayout(
+  program: Program,
+  mapping: PlantMapping = [],
+  /**
+   * Bypassed contacts per rung id (canonical ordinals). `program` is then the editor's shadow
+   * Program, which still contains them; they are laid out as ghost boxes.
+   */
+  ghosts: ReadonlyMap<string, ReadonlySet<number>> = new Map(),
+): LadderLayout {
   const dims = computeBoxDims(program, mapping);
   let maxCols = 0;
   let headerInner = 0;
@@ -553,7 +595,15 @@ export function computeLadderLayout(program: Program, mapping: PlantMapping = []
   let y: number = M.topMargin;
 
   program.rungs.forEach((rung, rungIndex) => {
-    const ctx: RungContext = { rungIndex, dims, boxes: [], wires: [], nextContact: 0 };
+    const ctx: RungContext = {
+      rungIndex,
+      dims,
+      boxes: [],
+      wires: [],
+      ghosts: ghosts.get(rung.id) ?? new Set(),
+      nextContact: 0,
+      nextOrdinal: 0,
+    };
     const net = placePath(ctx, rung.network.path, leftRailX, y, ALWAYS);
     const midY = y + ROW_H / 2;
     const netEndX = leftRailX + net.cols * dims.cellW;

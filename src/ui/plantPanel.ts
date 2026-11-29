@@ -20,6 +20,8 @@
  *       .rs-plant__banner-heading      "DANGER" or "NO HAZARD AT THIS CYCLE"; inline `color`
  *                                      is `#ff3b30` (danger) or phosphor green (clear)
  *       .rs-plant__banner-detail       Preset.meta.consequence while violating, else empty
+ *     .rs-plant__mimic                 <div> holding the inline SVG Plant_Mimic; shown instead of
+ *                                      the list while the active Circuit supports the diagram
  *     .rs-plant__list                  <ul aria-label="Plant indicators">
  *       .rs-plant__row                 <li>, one per Plant_Mapping entry, in mapping order
  *         --on | --off                 modifier: tag value 1 / 0
@@ -33,8 +35,9 @@
  */
 
 import { createInitialState } from "../plc/index";
-import type { PlcState } from "../plc/index";
+import type { PlcState, Program } from "../plc/index";
 import type { Preset } from "../presets/index";
+import type { Invariant } from "../verifier/index";
 import {
   dangerTagsFor,
   hazardBannerContent,
@@ -43,6 +46,7 @@ import {
   plantMappingFor,
 } from "./plantMapping";
 import type { HazardBannerContent, PlantIndicatorState } from "./plantMapping";
+import { mimicSupported, renderMimicSvg } from "./plantMimic";
 import type { ActiveTimeline, Variant } from "./session";
 
 /** Everything the panel needs to render one frame. */
@@ -52,12 +56,18 @@ export interface PlantPanelView {
   readonly timeline: ActiveTimeline;
   /** Selected_Cycle T, 0..N. Out-of-range values are clamped. */
   readonly selectedCycle: number;
+  /** The displayed Program when it is not the Preset's own (live edit, IL, share link, FMEA). */
+  readonly program?: Program;
+  /** The displayed Invariant when it is not the Preset's own. */
+  readonly invariant?: Invariant;
 }
 
 /** Plain data the DOM is written from; exported so it can be checked without a DOM. */
 export interface PlantPanelModel {
   readonly banner: HazardBannerContent;
   readonly indicators: readonly PlantIndicatorViewModel[];
+  /** Plant_Mimic markup; absent when the Circuit lacks the tags the diagram reads (Req 7.8). */
+  readonly mimicSvg?: string;
 }
 
 export interface PlantIndicatorViewModel {
@@ -82,18 +92,26 @@ export function plcStateAtCycle(
   variant: Variant,
   timeline: ActiveTimeline,
   selectedCycle: number,
+  program?: Program,
 ): PlcState {
   const n = timeline.steps.length;
   const cycle = Math.min(Math.max(Math.trunc(selectedCycle) || 0, 0), n);
   const step = cycle === 0 ? undefined : timeline.steps[cycle - 1];
   if (step !== undefined) return step.state;
-  return createInitialState(variant === "FIXED" ? preset.fixed : preset.faulty);
+  return createInitialState(program ?? (variant === "FIXED" ? preset.fixed : preset.faulty));
 }
 
 /** Pure view-model for one frame (Req 5.1, 5.4, 5.5, 5.6, 5.7, 5.9). */
 export function buildPlantPanelModel(view: PlantPanelView): PlantPanelModel {
-  const state = plcStateAtCycle(view.preset, view.variant, view.timeline, view.selectedCycle);
-  const dangerTags = dangerTagsFor(view.preset.invariant, state);
+  const state = plcStateAtCycle(
+    view.preset,
+    view.variant,
+    view.timeline,
+    view.selectedCycle,
+    view.program,
+  );
+  const invariant = view.invariant ?? view.preset.invariant;
+  const dangerTags = dangerTagsFor(invariant, state);
   const mapping = plantMappingFor(view.preset.meta.id);
   const indicators = plantIndicatorStates(mapping, state, dangerTags).map(
     (s: PlantIndicatorState): PlantIndicatorViewModel => ({
@@ -104,8 +122,15 @@ export function buildPlantPanelModel(view: PlantPanelView): PlantPanelModel {
       text: plantIndicatorText(s),
     }),
   );
-  const banner = hazardBannerContent(view.preset.invariant, state, view.preset.meta.consequence);
-  return { banner, indicators };
+  const banner = hazardBannerContent(invariant, state, view.preset.meta.consequence);
+  const program = view.program ?? (view.variant === "FIXED" ? view.preset.fixed : view.preset.faulty);
+  if (!mimicSupported(program, view.preset.meta.id)) return { banner, indicators };
+  const mimicSvg = renderMimicSvg({
+    presetId: view.preset.meta.id,
+    state,
+    violating: banner.violating,
+  });
+  return mimicSvg === "" ? { banner, indicators } : { banner, indicators, mimicSvg };
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -158,7 +183,10 @@ export function mountPlantPanel(root: HTMLElement): PlantPanelHandle {
   const list = el(doc, "ul", "rs-plant__list");
   list.setAttribute("aria-label", "Plant indicators");
 
-  root.replaceChildren(title, banner, list);
+  const mimic = el(doc, "div", "rs-plant__mimic");
+  mimic.hidden = true;
+
+  root.replaceChildren(title, banner, mimic, list);
 
   return {
     render(view: PlantPanelView): void {
@@ -172,6 +200,11 @@ export function mountPlantPanel(root: HTMLElement): PlantPanelHandle {
       detail.textContent = model.banner.detail;
 
       list.replaceChildren(...model.indicators.map((item) => buildRow(doc, item)));
+
+      // The SVG is generated by `renderMimicSvg` from literals and numbers only (never user text).
+      mimic.hidden = model.mimicSvg === undefined;
+      list.hidden = model.mimicSvg !== undefined;
+      mimic.innerHTML = model.mimicSvg ?? "";
     },
   };
 }

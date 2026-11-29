@@ -26,13 +26,16 @@
 
 import { PRESET_REGISTRY } from '../presets/index';
 import type { Preset } from '../presets/index';
+import { parseIlToCircuit, serializeCircuitToIl } from '../plc/index';
 import type { PlcState, Program } from '../plc/index';
+import type { Invariant } from '../verifier/index';
 import { CrtRenderer, computePlotRect } from '../crt/renderer';
 import { columnWidthFor } from '../crt/waveformLayout';
 import { decideAudioCue } from './audioCue';
 import { AudioEngine } from './audioEngine';
 import { createBezel } from './bezel';
 import { createDiagnosticStrip } from './diagnosticStrip';
+import type { FmeaTraceSelection } from './diagnosticStrip';
 import { FuzzClient } from './fuzzClient';
 import { wireArrowKeys } from './keyboard';
 import { computeLadderLayout } from './ladderLayout';
@@ -43,12 +46,20 @@ import {
   drawLadder,
   prepareLadderCanvas,
   snapshotForCycle,
+  wireLadderClick,
   wireLadderHover,
 } from './ladderRenderer';
+import type { LadderClick } from './ladderRenderer';
 import { isViolatingCycle, plantMappingFor } from './plantMapping';
 import { mountPlantPanel, plcStateAtCycle } from './plantPanel';
-import { SessionController, selectBlameReport } from './session';
-import type { SessionState } from './session';
+import {
+  SessionController,
+  activeInvariant,
+  activeProgram,
+  selectBlameReport,
+} from './session';
+import type { BypassMap, SessionCommand, SessionState } from './session';
+import { decodeShareHash, encodeShareHash, SHARE_HASH_PREFIX } from './shareUrl';
 import { TimelineController, scrubColumnFromX } from './timeline';
 import type { TimelineState } from './timeline';
 
@@ -77,8 +88,18 @@ interface Frame {
   readonly session: SessionState;
   readonly timeline: TimelineState;
   readonly preset: Preset;
-  /** The Active_Program: `preset.faulty` or `preset.fixed` per the Variant. */
+  /**
+   * The displayed Program: the edited Circuit if any, else the Preset Variant; while an FMEA
+   * counterexample is loaded, the faulted Program that counterexample was produced from.
+   */
   readonly program: Program;
+  readonly invariant: Invariant;
+  /** What the ladder layout is built from: `program`, or the editor's shadow with its ghosts. */
+  readonly layoutProgram: Program;
+  readonly ghosts: BypassMap | undefined;
+  /** Blame_Readout rung the user clicked, and the output tag it writes (cross-highlight). */
+  readonly clickedRungIndex: number | undefined;
+  readonly clickedTag: string | undefined;
   /** PLC_State of the Selected_Cycle (the initial state at T=0). */
   readonly plcState: PlcState;
   /** True while the Selected_Cycle is a Violating_Cycle. */
@@ -145,10 +166,89 @@ function button(
 // Ladder_Panel (Requirements 6.12, 7.1, 7.8, 7.9, 7.11, 8.4, 8.5, 1.9)
 // ---------------------------------------------------------------------------
 
+/** Live-editor intents the ladder panel forwards to the app shell. */
+interface LadderEditHandlers {
+  onContactClick(click: LadderClick): void;
+  onMoveRung(rungId: string, direction: 'UP' | 'DOWN'): void;
+  /** Applies IL text from the drawer; the drawer has already parsed it successfully. */
+  onApplyIl(text: string): void;
+}
+
+/** Collapsible "IL Code" drawer: view, edit, and apply the active Circuit as IEC 61131-3 IL. */
+function createIlDrawer(
+  doc: Document,
+  onApply: (text: string) => void,
+): { readonly element: HTMLElement; render(program: Program, invariant: Invariant): void } {
+  const drawer = doc.createElement('section');
+  drawer.className = 'rs-il';
+  drawer.setAttribute('aria-label', 'IL Code');
+  const toggle = doc.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'rs-il__toggle';
+  toggle.setAttribute('data-testid', 'il-toggle');
+  toggle.setAttribute('aria-expanded', 'false');
+  toggle.textContent = 'IL Code \u25B8';
+  const body = doc.createElement('div');
+  body.className = 'rs-il__body';
+  body.hidden = true;
+  const area = doc.createElement('textarea');
+  area.className = 'rs-il__text';
+  area.setAttribute('data-testid', 'il-text');
+  area.setAttribute('aria-label', 'IEC 61131-3 Instruction List');
+  area.spellcheck = false;
+  area.rows = 10;
+  const apply = doc.createElement('button');
+  apply.type = 'button';
+  apply.className = 'rs-il__apply';
+  apply.setAttribute('data-testid', 'il-apply');
+  apply.textContent = 'Apply';
+  const errors = doc.createElement('ul');
+  errors.className = 'rs-il__errors';
+  errors.setAttribute('role', 'alert');
+  body.append(area, apply, errors);
+  drawer.append(toggle, body);
+
+  toggle.addEventListener('click', () => {
+    const open = body.hidden;
+    body.hidden = !open;
+    toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    toggle.textContent = open ? 'IL Code \u25BE' : 'IL Code \u25B8';
+  });
+  apply.addEventListener('click', () => {
+    const parsed = parseIlToCircuit(area.value);
+    if (parsed.ok) {
+      errors.replaceChildren();
+      onApply(area.value);
+      return;
+    }
+    errors.replaceChildren(
+      ...parsed.errors.map((error) => {
+        const item = doc.createElement('li');
+        item.className = 'rs-il__error';
+        item.textContent = `line ${error.line}: ${error.message}`;
+        return item;
+      }),
+    );
+  });
+
+  let shown: { program: Program; invariant: Invariant } | undefined;
+  return {
+    element: drawer,
+    render(program, invariant): void {
+      // Only a change of the active Circuit refreshes the text, so typing is never overwritten.
+      if (shown !== undefined && shown.program === program && shown.invariant === invariant) return;
+      shown = { program, invariant };
+      area.value = serializeCircuitToIl(program, invariant);
+      errors.replaceChildren();
+    },
+  };
+}
+
 function createLadderPanel(
   doc: Document,
   registry: readonly Preset[],
   getFrame: () => Frame,
+  handlers: LadderEditHandlers,
 ): Panel<Frame> {
   const section = doc.createElement('section');
   section.id = 'ladder-panel';
@@ -169,7 +269,17 @@ function createLadderPanel(
     tooltip.className = 'rs-ladder__tooltip';
     tooltip.setAttribute('role', 'tooltip');
     tooltip.hidden = true;
-    stage.append(canvas, tooltip);
+    // Per-rung scan-order buttons, positioned over the label gutter of the canvas.
+    const reorder = doc.createElement('div');
+    reorder.className = 'rs-ladder__reorder';
+    // DOM overlay on the clicked Blame_Readout rung: a visible highlight band and the element
+    // scrolled into view (the canvas itself is one tall bitmap, so it has no per-rung element).
+    const marker = doc.createElement('div');
+    marker.className = 'rs-ladder__rung-marker';
+    marker.setAttribute('aria-hidden', 'true');
+    marker.setAttribute('data-testid', 'ladder-rung-marker');
+    marker.hidden = true;
+    stage.append(canvas, marker, reorder, tooltip);
 
     // Visually hidden text alternative for the canvas (Requirement 7.11).
     const summary = doc.createElement('p');
@@ -180,15 +290,83 @@ function createLadderPanel(
     const fallback = textElement(doc, 'p', 'rs-ladder__fallback', LADDER_FALLBACK_MESSAGE);
     fallback.hidden = true;
 
-    section.append(heading, stage, summary, fallback);
+    const ilDrawer = createIlDrawer(doc, handlers.onApplyIl);
+    section.append(heading, stage, summary, fallback, ilDrawer.element);
 
     interface Prepared {
       readonly program: Program;
+      readonly ghosts: BypassMap | undefined;
       readonly dpr: number;
       readonly layout: LadderLayout;
       readonly ctx: CanvasRenderingContext2D | undefined;
     }
     let prepared: Prepared | undefined;
+    /** Rung the marker was last scrolled to; a re-render of the same rung must not scroll again. */
+    let scrolledRungIndex: number | undefined;
+
+    /**
+     * Positions the marker on rung `rungIndex` of the freshly built layout (rung index is 0-based
+     * on both sides: `BlameEntry.rungIndex` and `RungGeometry.index`), then scrolls it into view
+     * once per new selection. Runs after the layout is prepared and the canvas drawn, so the
+     * marker has its final position when the browser computes the scroll.
+     */
+    function syncRungMarker(layout: LadderLayout, rungIndex: number | undefined): void {
+      const geometry = rungIndex === undefined ? undefined : layout.rungs[rungIndex];
+      if (rungIndex === undefined || geometry === undefined) {
+        marker.hidden = true;
+        delete marker.dataset['rungIndex'];
+        delete marker.dataset['rungId'];
+        scrolledRungIndex = undefined;
+        return;
+      }
+      marker.style.left = '0px';
+      marker.style.top = `${geometry.y - 2}px`;
+      marker.style.width = `${layout.width}px`;
+      marker.style.height = `${geometry.height + 4}px`;
+      marker.dataset['rungIndex'] = String(rungIndex);
+      marker.dataset['rungId'] = geometry.id;
+      marker.hidden = false;
+      if (scrolledRungIndex !== rungIndex) {
+        scrolledRungIndex = rungIndex;
+        if (typeof marker.scrollIntoView === 'function') {
+          marker.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }
+    }
+
+    wireLadderClick(
+      canvas,
+      () => (prepared === undefined || prepared.ctx === undefined ? undefined : prepared.layout),
+      (click) => {
+        // An FMEA counterexample shows a faulted copy of the circuit; its contacts are not editable.
+        if (getFrame().session.activeTimeline.source === 'FMEA') return;
+        handlers.onContactClick(click);
+      },
+    );
+
+    function buildReorderButtons(layout: LadderLayout): void {
+      const last = layout.rungs.length - 1;
+      const nodes = layout.rungs.map((rung) => {
+        const group = doc.createElement('div');
+        group.className = 'rs-ladder__reorder-group';
+        group.style.left = '8px';
+        group.style.top = `${rung.y + 50}px`;
+        const make = (label: string, name: string, direction: 'UP' | 'DOWN'): HTMLButtonElement => {
+          const node = doc.createElement('button');
+          node.type = 'button';
+          node.className = 'rs-ladder__move';
+          node.textContent = label;
+          node.setAttribute('aria-label', `${name} rung ${rung.id}`);
+          node.setAttribute('data-testid', `move-${direction.toLowerCase()}-${rung.id}`);
+          node.disabled = direction === 'UP' ? rung.index === 0 : rung.index === last;
+          node.addEventListener('click', () => handlers.onMoveRung(rung.id, direction));
+          return node;
+        };
+        group.append(make('\u25B2', 'Move up', 'UP'), make('\u25BC', 'Move down', 'DOWN'));
+        return group;
+      });
+      reorder.replaceChildren(...nodes);
+    }
 
     wireLadderHover(canvas, tooltip, () => {
       if (prepared === undefined || prepared.ctx === undefined) return undefined;
@@ -205,14 +383,27 @@ function createLadderPanel(
       const dpr = Number.isFinite(window.devicePixelRatio) && window.devicePixelRatio > 0
         ? window.devicePixelRatio
         : 1;
-      if (prepared === undefined || prepared.program !== frame.program || prepared.dpr !== dpr) {
+      if (
+        prepared === undefined ||
+        prepared.program !== frame.layoutProgram ||
+        prepared.ghosts !== frame.ghosts ||
+        prepared.dpr !== dpr
+      ) {
         // The same mapping sizes the boxes, draws the sub-labels and drives hover (hit-testing).
-        const layout = computeLadderLayout(frame.program, plantMappingFor(frame.preset.meta.id));
+        const layout = computeLadderLayout(
+          frame.layoutProgram,
+          plantMappingFor(frame.preset.meta.id),
+          frame.ghosts,
+        );
         const ctx = prepareLadderCanvas(canvas, layout, dpr);
-        prepared = { program: frame.program, dpr, layout, ctx };
+        prepared = { program: frame.layoutProgram, ghosts: frame.ghosts, dpr, layout, ctx };
+        buildReorderButtons(layout);
         stage.hidden = ctx === undefined;
         fallback.hidden = ctx !== undefined;
       }
+
+      ilDrawer.render(activeProgram(frame.session, frame.preset), activeInvariant(frame.session, frame.preset));
+      syncRungMarker(prepared.layout, prepared.ctx === undefined ? undefined : frame.clickedRungIndex);
 
       const cycle = frame.timeline.selectedCycle;
       summary.textContent = accessibleSummary(frame.session.activeTimeline, cycle);
@@ -226,7 +417,11 @@ function createLadderPanel(
         frame.program,
         snapshotForCycle(frame.session.activeTimeline, cycle),
         blame,
-        { mapping: plantMappingFor(frame.preset.meta.id), dpr },
+        {
+          mapping: plantMappingFor(frame.preset.meta.id),
+          dpr,
+          ...(frame.clickedRungIndex === undefined ? {} : { highlightedRungIndex: frame.clickedRungIndex }),
+        },
       );
     };
   });
@@ -321,7 +516,12 @@ function createCrtPanel(doc: Document, timeline: TimelineController): Panel<CrtF
 
     return ({ frame, fuzzRunning }: CrtFrame): void => {
       const t = frame.timeline;
-      readout.textContent = `T = ${t.selectedCycle} / ${t.length}`;
+      const fmeaLabel = frame.session.activeTimeline.label;
+      readout.textContent =
+        `T = ${t.selectedCycle} / ${t.length}` +
+        (frame.session.activeTimeline.source === 'FMEA' && fmeaLabel !== undefined
+          ? ` | FMEA: ${fmeaLabel}`
+          : '');
       slider.max = String(t.length);
       slider.value = String(t.selectedCycle);
       const empty = t.length === 0;
@@ -337,10 +537,11 @@ function createCrtPanel(doc: Document, timeline: TimelineController): Panel<CrtF
         program: frame.program,
         timeline: frame.session.activeTimeline,
         mapping: plantMappingFor(frame.preset.meta.id),
-        invariant: frame.preset.invariant,
+        invariant: frame.invariant,
         selectedCycle: t.selectedCycle,
         playing: t.playing,
         fuzzRunning,
+        ...(frame.clickedTag === undefined ? {} : { highlightedChannelTag: frame.clickedTag }),
       });
     };
   });
@@ -361,6 +562,7 @@ function isFuzzTickOnly(previous: SessionState, next: SessionState): boolean {
     previous.presetIndex === next.presetIndex &&
     previous.variant === next.variant &&
     previous.activeTimeline === next.activeTimeline &&
+    previous.activeCircuit === next.activeCircuit &&
     previous.results === next.results &&
     previous.proofDelta === next.proofDelta &&
     previous.lastVerifyError === next.lastVerifyError
@@ -387,11 +589,35 @@ export function mountInstrument(root: HTMLElement): void {
   if (registry.some((preset) => preset.meta.id === DEFAULT_PRESET_ID)) {
     session.dispatch({ type: 'SELECT_PRESET', presetId: DEFAULT_PRESET_ID });
   }
-  session.dispatch({ type: 'RUN_VERIFY' });
+  // A `#rung=` link replaces the default circuit and is verified at once; a bad link keeps the
+  // default Preset and reports its first error with the line number.
+  const startupHash = typeof location === 'undefined' ? '' : location.hash;
+  const shared = startupHash.startsWith(SHARE_HASH_PREFIX) ? decodeShareHash(startupHash) : undefined;
+  if (shared !== undefined && shared.ok) {
+    session.dispatch({ type: 'LOAD_CIRCUIT', program: shared.program, invariant: shared.invariant });
+  } else {
+    session.dispatch({ type: 'RUN_VERIFY' });
+    const first = shared?.errors[0];
+    if (first !== undefined) {
+      session.dispatch({
+        type: 'SHARE_LINK_ERROR',
+        message: `${first.message} (line ${first.line})`,
+      });
+    }
+  }
   const startupLength = session.getState().activeTimeline.steps.length;
   const timeline = new TimelineController(startupLength);
   // Select the violating cycle (the last cycle of the counterexample). A no-op for length 0.
   timeline.dispatch({ type: 'SCRUB', cycle: startupLength });
+
+  /** Blame_Readout rung currently cross-highlighted on the ladder and the CRT (Req 8). */
+  let clicked: { readonly rungIndex: number; readonly tag: string } | undefined;
+
+  /** After an edit, show the violating cycle (the last one) like the startup does. */
+  function showViolation(): void {
+    const length = session.getState().activeTimeline.steps.length;
+    if (length > 0) timeline.dispatch({ type: 'SCRUB', cycle: length });
+  }
 
   function currentFrame(): Frame {
     const sessionState = session.getState();
@@ -400,20 +626,29 @@ export function mountInstrument(root: HTMLElement): void {
     if (preset === undefined) {
       throw new RangeError(`No Preset at index ${sessionState.presetIndex}.`);
     }
-    const program = sessionState.variant === 'FIXED' ? preset.fixed : preset.faulty;
+    const faulted = sessionState.activeTimeline.program;
+    const program = faulted ?? activeProgram(sessionState, preset);
+    const invariant = activeInvariant(sessionState, preset);
     const plcState = plcStateAtCycle(
       preset,
       sessionState.variant,
       sessionState.activeTimeline,
       timelineState.selectedCycle,
+      program,
     );
+    const circuit = faulted === undefined ? sessionState.activeCircuit : undefined;
     return {
       session: sessionState,
       timeline: timelineState,
       preset,
       program,
+      invariant,
+      layoutProgram: circuit?.shadow ?? program,
+      ghosts: circuit?.bypassed,
+      clickedRungIndex: clicked?.rungIndex,
+      clickedTag: clicked?.tag,
       plcState,
-      violating: isViolatingCycle(preset.invariant, plcState),
+      violating: isViolatingCycle(invariant, plcState),
     };
   }
 
@@ -435,12 +670,43 @@ export function mountInstrument(root: HTMLElement): void {
 
   let renderBezel: () => void = () => undefined;
 
+  /** Applies a live-editor command: cancel fuzz, dispatch (which re-verifies), show the violation. */
+  function edit(command: SessionCommand): void {
+    cancelFuzzIfRunning();
+    session.dispatch(command);
+    showViolation();
+  }
+
+  /** Writes the active Circuit into the URL hash and copies the full link (Req 9.4, 9.5). */
+  function copyProofLink(): void {
+    const state = session.getState();
+    const preset = registry[state.presetIndex];
+    if (preset === undefined) return;
+    const hash = encodeShareHash(activeProgram(state, preset), activeInvariant(state, preset));
+    const url = `${location.origin}${location.pathname}${location.search}${hash}`;
+    history.replaceState(null, '', hash);
+    const clipboard = typeof navigator === 'undefined' ? undefined : navigator.clipboard;
+    if (clipboard === undefined) {
+      bezel?.showShareFallback(url);
+      return;
+    }
+    clipboard.writeText(url).catch(() => bezel?.showShareFallback(url));
+  }
+
   const bezel = (() => {
     try {
       return createBezel({
         registry,
         audioAvailable: audio.available,
         fuzzSupported: fuzzClient.supported,
+        edit: {
+          onReset: () => {
+            cancelFuzzIfRunning();
+            session.dispatch({ type: 'RESET_EDITS' });
+            showViolation();
+          },
+          onCopyLink: copyProofLink,
+        },
         callbacks: {
           onSelectPreset: (presetId) => {
             cancelFuzzIfRunning();
@@ -482,11 +748,32 @@ export function mountInstrument(root: HTMLElement): void {
     }
   })();
 
-  const ladder = createLadderPanel(doc, registry, currentFrame);
+  const ladder = createLadderPanel(doc, registry, currentFrame, {
+    onContactClick: (click) =>
+      edit({ type: 'CYCLE_CONTACT', rungId: click.rungId, contactOrdinal: click.contactOrdinal }),
+    onMoveRung: (rungId, direction) => edit({ type: 'MOVE_RUNG', rungId, direction }),
+    onApplyIl: (text) => edit({ type: 'APPLY_IL', text }),
+  });
   const crt = createCrtPanel(doc, timeline);
   const diag = (() => {
     try {
-      return createDiagnosticStrip(doc);
+      return createDiagnosticStrip(doc, {
+        onLoadFmeaTrace: (selection: FmeaTraceSelection) => {
+          cancelFuzzIfRunning();
+          session.dispatch({
+            type: 'LOAD_FMEA_TRACE',
+            trace: selection.trace,
+            program: selection.program,
+            label: selection.label,
+          });
+          showViolation();
+        },
+        onBlameRungClick: (rungIndex, tag) => {
+          // Same rung again clears both highlights; another rung moves them (Req 8.3, 8.4).
+          clicked = clicked?.rungIndex === rungIndex ? undefined : { rungIndex, tag };
+          renderAll();
+        },
+      });
     } catch (error) {
       console.error(`RungScope: diagnostic strip failed to build: ${describeError(error)}`);
       return undefined;
@@ -512,6 +799,7 @@ export function mountInstrument(root: HTMLElement): void {
       registry,
       selectedCycleViolating: frame.violating,
       fuzzSupported: fuzzClient.supported,
+      ...(frame.clickedRungIndex === undefined ? {} : { clickedRungIndex: frame.clickedRungIndex }),
     });
   }
 
@@ -524,6 +812,8 @@ export function mountInstrument(root: HTMLElement): void {
         variant: frame.session.variant,
         timeline: frame.session.activeTimeline,
         selectedCycle: frame.timeline.selectedCycle,
+        program: frame.program,
+        invariant: frame.invariant,
       });
     });
     guarded('ladder', () => ladder.render?.(frame));
@@ -612,6 +902,7 @@ export function mountInstrument(root: HTMLElement): void {
     syncFuzzTimer(state);
 
     if (state.activeTimeline !== previous.activeTimeline) {
+      clicked = undefined;
       replacing = true;
       try {
         timeline.replace(state.activeTimeline.steps.length);

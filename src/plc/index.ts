@@ -1,7 +1,7 @@
 /**
  * Public API of the ladder-logic engine (pure TypeScript, no DOM).
  *
- * Exported: AST, state, and trace types; program validation; initial state and Input_Vector
+ * Exported: IL text codec; AST, state, and trace types; program validation; initial state and Input_Vector
  * helpers; the reference evaluator `stepScanCycle`; canonical serialization and Circuit_Digest;
  * SHA-256 with its UTF-8 encoder.
  *
@@ -52,3 +52,6 @@ export { deserializeProgram, serializeProgram } from './canonical';
 export { circuitDigest } from './digest';
 export { sha256Hex } from './sha256';
 export { utf8Encode } from './utf8';
+
+export { parseIlToCircuit, serializeCircuitToIl } from './iecIl';
+export type { IlError, IlResult } from './iecIl';

@@ -156,6 +156,12 @@ export function hitTestSymbolBox(
   x: number,
   y: number,
 ): SymbolBox | undefined {
+  const box = hitTestAnyBox(layout, x, y);
+  return box === undefined || box.kind === 'ghost' ? undefined : box;
+}
+
+/** Like `hitTestSymbolBox`, but also matches ghost (bypassed) boxes. */
+function hitTestAnyBox(layout: LadderLayout, x: number, y: number): SymbolBox | undefined {
   for (const rung of layout.rungs) {
     for (const box of rung.symbolBoxes) {
       if (x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height) {
@@ -214,6 +220,8 @@ export interface DrawLadderOptions {
   readonly mapping?: PlantMapping;
   /** Device pixel ratio used to size the backing store (Req 6.12). Default 1. */
   readonly dpr?: number;
+  /** Rung outlined after a click on the Blame_Readout; distinct from the blame coloring. */
+  readonly highlightedRungIndex?: number;
 }
 
 const FONT_FAMILY = 'monospace';
@@ -319,6 +327,22 @@ function drawContactBox(
   const trace = box.contactIndex === undefined ? undefined : entry?.contacts[box.contactIndex];
   const color = blamed ? PALETTE.fault : contactColor(trace?.energized === true);
   drawBox(ctx, box, color, { title: box.mnemonic, detail: box.tagLabel, sub });
+}
+
+/** A bypassed contact: dashed outline and its tag, no mnemonic glyph and no plain-English line. */
+function drawGhostBox(ctx: CanvasRenderingContext2D, box: SymbolBox): void {
+  ctx.strokeStyle = PALETTE.dimPhosphor;
+  ctx.fillStyle = PALETTE.dimPhosphor;
+  ctx.lineWidth = 2;
+  ctx.setLineDash([6, 4]);
+  ctx.strokeRect(box.x, box.y, box.width, box.height);
+  ctx.setLineDash([]);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const cx = box.x + box.width / 2;
+  const maxWidth = box.width - 2 * BOX_TEXT_PAD;
+  drawFittedText(ctx, 'BYPASS', LADDER_FONTS.detail, true, maxWidth, cx, box.y + 22);
+  drawFittedText(ctx, box.tagLabel, LADDER_FONTS.detail, false, maxWidth, cx, box.y + 42);
 }
 
 function drawOutputBox(
@@ -437,7 +461,19 @@ export function drawLadder(
       rung.y + 40,
     );
 
+    if (options.highlightedRungIndex === rung.index) {
+      ctx.strokeStyle = PALETTE.warning;
+      ctx.lineWidth = 2;
+      setGlow(ctx, PALETTE.warning);
+      ctx.strokeRect(2, rung.y - 2, layout.width - 4, rung.height + 4);
+      clearGlow(ctx);
+    }
+
     for (const box of rung.symbolBoxes) {
+      if (box.kind === 'ghost') {
+        drawGhostBox(ctx, box);
+        continue;
+      }
       const sub = subLabelFor(box, program, mapping);
       if (box.kind === 'contact') {
         const blamed =
@@ -519,7 +555,7 @@ export function wireLadderHover(
     const scaleX = rect.width > 0 ? ctx.layout.width / rect.width : 1;
     const scaleY = rect.height > 0 ? ctx.layout.height / rect.height : 1;
     const box = hitTestSymbolBox(ctx.layout, localX * scaleX, localY * scaleY);
-    if (box === undefined) {
+    if (box === undefined || box.kind === 'ghost') {
       hide();
       return;
     }
@@ -536,4 +572,47 @@ export function wireLadderHover(
     canvas.removeEventListener('pointerleave', hide);
     hide();
   };
+}
+
+// ---------------------------------------------------------------------------
+// Click wiring (live editor)
+// ---------------------------------------------------------------------------
+
+/** A click on a contact or on a bypassed contact's ghost, addressed by canonical ordinal. */
+export interface LadderClick {
+  readonly kind: 'contact' | 'ghost';
+  readonly rungId: string;
+  readonly contactOrdinal: number;
+}
+
+/**
+ * Wires clicks on the Ladder_Canvas: a click on a contact or ghost box reports it to `onClick`.
+ * `getLayout` is read fresh on every event; pointer coordinates map into layout space exactly as
+ * in `wireLadderHover`. Returns a function that removes the listener.
+ */
+export function wireLadderClick(
+  canvas: HTMLCanvasElement,
+  getLayout: () => LadderLayout | undefined,
+  onClick: (click: LadderClick) => void,
+): () => void {
+  const handler = (event: Event): void => {
+    const layout = getLayout();
+    if (layout === undefined) return;
+    const pointer = event as MouseEvent;
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = rect.width > 0 ? layout.width / rect.width : 1;
+    const scaleY = rect.height > 0 ? layout.height / rect.height : 1;
+    const box = hitTestAnyBox(
+      layout,
+      (pointer.clientX - rect.left) * scaleX,
+      (pointer.clientY - rect.top) * scaleY,
+    );
+    if (box === undefined || box.ordinal === undefined) return;
+    if (box.kind !== 'contact' && box.kind !== 'ghost') return;
+    const rung = layout.rungs[box.rungIndex];
+    if (rung === undefined) return;
+    onClick({ kind: box.kind, rungId: rung.id, contactOrdinal: box.ordinal });
+  };
+  canvas.addEventListener('click', handler);
+  return () => canvas.removeEventListener('click', handler);
 }

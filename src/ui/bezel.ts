@@ -50,11 +50,13 @@
 import type { Preset } from '../presets/index';
 import { muteLabel } from './audioCue';
 import {
+  activeProgram,
+  activeResultKey,
   bezelText,
   digestBadgeText,
   isExportDisabled,
   isFuzzButtonDisabled,
-  resultKey,
+  presetBadgeText,
 } from './session';
 import type { SessionState, Variant } from './session';
 import {
@@ -76,7 +78,14 @@ export const BEZEL_IDS = {
   muteToggle: 'rs-mute-toggle',
   digestBadge: 'rs-digest-badge',
   hazardText: 'rs-hazard-text',
+  presetBadge: 'rs-preset-badge',
+  resetButton: 'rs-reset-button',
+  copyLink: 'rs-copy-link',
+  shareFallback: 'rs-share-fallback',
 } as const;
+
+export const COPY_LINK_LABEL = 'Copy Proof Link';
+export const RESET_LABEL = 'Reset';
 
 export const VERIFY_LABEL = 'Verify (BFS)';
 export const FUZZ_LABEL = 'Adversarial Fuzz (Live Shrink)';
@@ -147,9 +156,18 @@ export interface BezelCallbacks {
   onToggleMute(): void;
 }
 
+/** Live-editor intents; kept apart from `BezelCallbacks` so that interface stays unchanged. */
+export interface BezelEditCallbacks {
+  /** Restores the Preset Circuit (the Reset button is shown only while the badge says MODIFIED). */
+  onReset(): void;
+  /** Builds and copies the Share_Link of the active Circuit. */
+  onCopyLink(): void;
+}
+
 export interface BezelOptions {
   readonly registry: readonly Preset[];
   readonly callbacks: BezelCallbacks;
+  readonly edit?: BezelEditCallbacks;
   /** False when no `AudioContext` constructor exists: the Mute_Toggle is disabled (Req 16.11). */
   readonly audioAvailable: boolean;
   /** False when the module Worker could not be constructed: the Fuzz_Button is disabled. */
@@ -166,6 +184,8 @@ export interface BezelRenderInput {
 
 export interface BezelPanel {
   readonly element: HTMLElement;
+  /** Shows `url` in a selectable read-only field (clipboard unavailable or rejected). */
+  showShareFallback(url: string): void;
   render(input: BezelRenderInput): void;
   destroy(): void;
 }
@@ -241,7 +261,16 @@ export function createBezel(options: BezelOptions): BezelPanel {
     option.textContent = preset.meta.title;
     presetSelect.appendChild(option);
   }
-  presetGroup.append(presetLabel, presetSelect);
+  const presetBadge = el(doc, 'span', {
+    id: BEZEL_IDS.presetBadge,
+    className: 'rs-bezel__preset-badge',
+    testId: 'preset-badge',
+  });
+  const resetButton = button(
+    doc, BEZEL_IDS.resetButton, 'reset', 'reset-button', RESET_LABEL,
+  );
+  resetButton.hidden = true;
+  presetGroup.append(presetLabel, presetSelect, presetBadge, resetButton);
 
   const actionGroup = group(doc, 'actions');
   const verifyButton = button(
@@ -275,7 +304,19 @@ export function createBezel(options: BezelOptions): BezelPanel {
     testId: 'digest-badge',
   });
   digestBadge.setAttribute('role', 'note');
-  statusGroup.append(muteToggle, digestBadge);
+  const copyLink = button(
+    doc, BEZEL_IDS.copyLink, 'copy-link', 'copy-link', COPY_LINK_LABEL,
+  );
+  const shareFallback = el(doc, 'input', {
+    id: BEZEL_IDS.shareFallback,
+    className: 'rs-bezel__share-fallback',
+    testId: 'share-fallback',
+  });
+  shareFallback.readOnly = true;
+  shareFallback.hidden = true;
+  shareFallback.setAttribute('aria-label', 'Proof link');
+  shareFallback.addEventListener('focus', () => shareFallback.select());
+  statusGroup.append(copyLink, shareFallback, muteToggle, digestBadge);
 
   const hazardText = el(doc, 'p', {
     id: BEZEL_IDS.hazardText,
@@ -304,7 +345,7 @@ export function createBezel(options: BezelOptions): BezelPanel {
     if (isExportDisabled(state, registry)) return;
     const preset = registry[state.presetIndex];
     if (preset === undefined) return;
-    const result = state.results.get(resultKey(preset.meta.id, state.variant));
+    const result = state.results.get(activeResultKey(state, preset));
     if (result === undefined) return;
 
     const receipt = buildExportedReceipt(
@@ -329,6 +370,8 @@ export function createBezel(options: BezelOptions): BezelPanel {
   const onMute = (): void => callbacks.onToggleMute();
   const onExportJson = (): void => exportReceipt('json');
   const onExportMarkdown = (): void => exportReceipt('markdown');
+  const onReset = (): void => options.edit?.onReset();
+  const onCopyLink = (): void => options.edit?.onCopyLink();
 
   presetSelect.addEventListener('change', onPresetChange);
   verifyButton.addEventListener('click', onVerify);
@@ -337,6 +380,15 @@ export function createBezel(options: BezelOptions): BezelPanel {
   muteToggle.addEventListener('click', onMute);
   exportJson.addEventListener('click', onExportJson);
   exportMarkdown.addEventListener('click', onExportMarkdown);
+  resetButton.addEventListener('click', onReset);
+  copyLink.addEventListener('click', onCopyLink);
+
+  function showShareFallback(url: string): void {
+    shareFallback.value = url;
+    shareFallback.hidden = false;
+    shareFallback.focus();
+    shareFallback.select();
+  }
 
   function render(input: BezelRenderInput): void {
     latest = input;
@@ -360,8 +412,14 @@ export function createBezel(options: BezelOptions): BezelPanel {
     muteToggle.textContent = muteLabel(muted);
     muteToggle.setAttribute('aria-pressed', muted ? 'false' : 'true');
 
-    const program = variant === 'FIXED' ? preset.fixed : preset.faulty;
-    const badge = digestBadgeText(program, variant);
+    const modified = state.activeCircuit !== undefined;
+    presetBadge.textContent = presetBadgeText(state, preset);
+    presetBadge.setAttribute('data-modified', modified ? 'true' : 'false');
+    resetButton.hidden = !modified;
+    // A different Circuit makes the previously shown link stale.
+    shareFallback.hidden = true;
+
+    const badge = digestBadgeText(activeProgram(state, preset), variant);
     digestBadge.textContent = badge.text;
     digestBadge.title = badge.tooltip;
     digestBadge.setAttribute('aria-label', badge.accessibleName);
@@ -379,9 +437,11 @@ export function createBezel(options: BezelOptions): BezelPanel {
     muteToggle.removeEventListener('click', onMute);
     exportJson.removeEventListener('click', onExportJson);
     exportMarkdown.removeEventListener('click', onExportMarkdown);
+    resetButton.removeEventListener('click', onReset);
+    copyLink.removeEventListener('click', onCopyLink);
     root.remove();
     latest = undefined;
   }
 
-  return { element: root, render, destroy };
+  return { element: root, showShareFallback, render, destroy };
 }

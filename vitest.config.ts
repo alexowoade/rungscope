@@ -7,7 +7,11 @@ import { defineConfig } from 'vitest/config';
  *   verification, Req 13.7, 13.8) after `unit` finishes, one file at a time, so the budgets are
  *   measured without CPU contention from parallel PBT workers or from each other.
  */
-const PERF_TESTS = ['tests/verifier/perf.test.ts', 'tests/presets/presets.test.ts'];
+const PERF_TESTS = [
+  'tests/verifier/perf.test.ts',
+  'tests/presets/presets.test.ts',
+  'tests/verifier/fmea.perf.test.ts',
+];
 
 export default defineConfig({
   test: {

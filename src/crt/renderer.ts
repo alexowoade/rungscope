@@ -94,6 +94,8 @@ export interface CrtView {
   readonly playing: boolean;
   /** True while Fuzz_Telemetry status is `RUNNING`; keeps the frame loop alive (Req 9.12). */
   readonly fuzzRunning: boolean;
+  /** Tag of the Channel to outline and glow (blame cross-highlight); none when absent. */
+  readonly highlightedChannelTag?: string;
 }
 
 export interface CrtRendererOptions {
@@ -285,7 +287,7 @@ export class CrtRenderer {
     const layout = this.layout;
     if (view !== undefined && layout !== undefined) {
       const colWidth = columnWidthFor(layout.columns, plot.width);
-      this.drawChannels(ctx, plot, layout, colWidth);
+      this.drawChannels(ctx, plot, layout, colWidth, view.highlightedChannelTag);
       this.drawPlayhead(ctx, plot, view, colWidth);
       if (view.playing) this.drawSweepHead(ctx, plot, view, colWidth, timestampMs);
       if (this.faultCycle !== undefined) this.drawFaultCursor(ctx, plot, this.faultCycle, colWidth);
@@ -315,7 +317,13 @@ export class CrtRenderer {
     ctx.restore();
   }
 
-  private drawChannels(ctx: CrtContext2D, plot: PlotRect, layout: WaveformLayout, colWidth: number): void {
+  private drawChannels(
+    ctx: CrtContext2D,
+    plot: PlotRect,
+    layout: WaveformLayout,
+    colWidth: number,
+    highlightedTag?: string,
+  ): void {
     const rowCount = layout.channels.length;
     ctx.save();
     ctx.font = "10px monospace";
@@ -326,6 +334,22 @@ export class CrtRenderer {
     const labelWidth = Math.max(1, plot.left - 8);
     for (const channel of layout.channels) {
       const y = channelPixelY(plot, rowCount, channel.row, channel.row + 0.5);
+      if (channel.tag === highlightedTag) {
+        // Cross-highlight band behind the row, then its label in the warning color.
+        const top = channelPixelY(plot, rowCount, channel.row, channel.row);
+        const bottom = channelPixelY(plot, rowCount, channel.row, channel.row + 1);
+        ctx.save();
+        ctx.fillStyle = PALETTE.warning;
+        ctx.globalAlpha = 0.16;
+        ctx.fillRect(2, Math.min(top, bottom), plot.left + plot.width - 2, Math.abs(bottom - top));
+        ctx.restore();
+        ctx.fillStyle = PALETTE.warning;
+        ctx.globalAlpha = 1;
+        ctx.fillText(channel.label, plot.left - 6, y, labelWidth);
+        ctx.fillStyle = PALETTE.phosphor;
+        ctx.globalAlpha = 0.85;
+        continue;
+      }
       ctx.fillText(channel.label, plot.left - 6, y, labelWidth);
     }
 
@@ -349,6 +373,10 @@ export class CrtRenderer {
     for (const channel of layout.channels) {
       const first = channel.points[0];
       if (first === undefined) continue;
+      const highlighted = channel.tag === highlightedTag;
+      ctx.strokeStyle = highlighted ? PALETTE.warning : PALETTE.phosphor;
+      ctx.shadowColor = highlighted ? PALETTE.warning : PALETTE.phosphor;
+      ctx.lineWidth = highlighted ? 2.5 : 1.5;
       ctx.beginPath();
       ctx.moveTo(plot.left + first.x * colWidth, channelPixelY(plot, rowCount, channel.row, first.y));
       for (let i = 1; i < channel.points.length; i += 1) {
