@@ -63,8 +63,12 @@ function timerFraction(state: PlcState, name: string): number {
 // SVG helpers
 // ---------------------------------------------------------------------------
 
-const VIEW_W = 240;
+const VIEW_W = 280;
 const VIEW_H = 100;
+/** Diagrams are drawn in a 240-unit design space and centered in the wider viewBox. */
+const DESIGN_OFFSET_X = 20;
+/** Label size in viewBox units; about 7px once the 100-unit height is scaled into the 80px panel. */
+const LABEL_FONT = 9;
 
 /** Rounds to one decimal so trig output prints the same everywhere. */
 function n(value: number): string {
@@ -88,7 +92,7 @@ function stroke(l: Look, width = 2, fill = 'none'): string {
 }
 
 function text(x: number, y: number, color: string, content: string, anchor = 'middle'): string {
-  return `<text x="${n(x)}" y="${n(y)}" fill="${color}" font-size="7" font-family="monospace" text-anchor="${anchor}">${content}</text>`;
+  return `<text x="${n(x)}" y="${n(y)}" fill="${color}" font-size="${String(LABEL_FONT)}" font-family="monospace" text-anchor="${anchor}">${content}</text>`;
 }
 
 /** Spoked wheel; the spokes turn with the scan counter while `spinning`. */
@@ -214,9 +218,9 @@ function motorDiagram(view: MimicView): string {
     `<line x1="200" y1="46" x2="${n(handX)}" y2="${n(handY)}" ${stroke(dial, 2)}/>`,
     `<circle cx="200" cy="82" r="4" ${stroke(alarm, 2, horn ? PALETTE.warning : 'none')}/>`,
     text(55, 14, body.color, running ? 'MOTOR RUNNING' : 'MOTOR STOPPED'),
-    text(120, 90, stop.color, estop ? 'E-STOP PRESSED' : 'E-STOP READY', 'start'),
+    text(100, 88, stop.color, estop ? 'E-STOP PRESSED' : 'E-STOP READY', 'start'),
     text(200, 20, dial.color, 'START TIMER'),
-    text(214, 94, alarm.color, 'HORN', 'start'),
+    text(200, 96, alarm.color, 'HORN'),
   ].join('');
 }
 
@@ -241,5 +245,5 @@ export function renderMimicSvg(view: MimicView): string {
       return '';
   }
   const status = view.violating ? 'hazard: invariant violated' : 'no hazard';
-  return `<svg class="rs-mimic" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${String(VIEW_W)} ${String(VIEW_H)}" role="img" aria-label="${label}, ${status}">${body}</svg>`;
+  return `<svg class="rs-mimic" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${String(VIEW_W)} ${String(VIEW_H)}" role="img" aria-label="${label}, ${status}"><g transform="translate(${String(DESIGN_OFFSET_X)} 0)">${body}</g></svg>`;
 }

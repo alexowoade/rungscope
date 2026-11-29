@@ -38,7 +38,7 @@ export const SCANLINE_ALPHA = 0.12;
 /** Vertical distance between scanlines in CSS pixels. */
 export const SCANLINE_SPACING = 3;
 
-const GUTTER_LEFT = 88;
+const GUTTER_LEFT = 112;
 const MARGIN_RIGHT = 12;
 const MARGIN_TOP = 10;
 const MARGIN_BOTTOM = 18;

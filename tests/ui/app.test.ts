@@ -275,9 +275,9 @@ function mount(): HTMLElement {
 }
 
 /**
- * Mounts, then selects the first preset, which returns the instrument to the clean pre-Verify
- * state (T = 0 / 0, no results) that most wiring tests below start from. The page itself starts
- * on `DEFAULT_PRESET_ID` with Verify already run (see "default startup state").
+ * Mounts, then selects the first preset. Switching presets auto-verifies (like startup), so this
+ * lands on the first preset's verified counterexample with the scrubber on its last cycle.
+ * Tests that need the scrubber at T=0 click Verify again, which re-installs the timeline at T=0.
  */
 function mountFirst(): HTMLElement {
   const root = mount();
@@ -438,8 +438,10 @@ describe('mountInstrument: shell and initial state', () => {
     for (const child of Array.from(root.children)) expect(child.childElementCount).toBeGreaterThan(0);
   });
 
-  it('selecting the first preset returns to the clean pre-Verify state', () => {
+  it('selecting the first preset auto-verifies it and lands on the violating cycle', () => {
     mountFirst();
+    const n = verifiedLength();
+    expect(n).toBeGreaterThan(0);
     expect(byTestId<HTMLSelectElement>('preset-select').value).toBe(FIRST.meta.id);
     expect(byTestId('fix-toggle').textContent).toBe(FIX_LABEL_FAULTY);
     expect(byTestId('fix-toggle').getAttribute('data-variant')).toBe('FAULTY');
@@ -450,10 +452,12 @@ describe('mountInstrument: shell and initial state', () => {
     expect(byTestId('mute-toggle').getAttribute('aria-pressed')).toBe('false');
     expect(audioContextsCreated).toHaveLength(0);
 
-    expect(readout()).toBe('T = 0 / 0');
-    expect(byTestId<HTMLButtonElement>('export-json').disabled).toBe(true);
-    expect(byTestId<HTMLButtonElement>('export-markdown').disabled).toBe(true);
-    expect(bfsText()).toContain(BFS_IDLE_TEXT);
+    // No empty grid after a switch: Verify has run and the scrubber sits on the last cycle.
+    expect(readout()).toBe(`T = ${n} / ${n}`);
+    expect(byTestId<HTMLButtonElement>('export-json').disabled).toBe(false);
+    expect(byTestId<HTMLButtonElement>('export-markdown').disabled).toBe(false);
+    expect(bfsText()).not.toContain(BFS_IDLE_TEXT);
+    expect(bfsText()).toContain('VIOLATION');
     expect(byId('proof-delta-banner').hidden).toBe(true);
     expect(byTestId<HTMLButtonElement>('fuzz-button').disabled).toBe(false);
   });
@@ -507,21 +511,24 @@ describe('mountInstrument: verify, fix, and preset switching', () => {
     expect(byTestId('fix-toggle').textContent).toBe(FIX_LABEL_FAULTY);
   });
 
-  it('selecting another preset resets timeline and diagnostics', () => {
+  it('selecting another preset auto-verifies it instead of showing an empty grid', () => {
     mountFirst();
     click('verify-button');
     pressKey('ArrowRight');
 
-    // The auto-verified default preset keeps its stored result (Req 4.8), so switch to a preset
-    // that has never been verified to observe the reset.
     const THIRD = PRESET_REGISTRY[2];
     if (THIRD === undefined) throw new Error('registry needs three presets');
+    const n = sessionAfter(selectPresetCommand(THIRD.meta.id), VERIFY).activeTimeline.steps.length;
+    expect(n).toBeGreaterThan(0);
     selectPreset(THIRD.meta.id);
     expect(byTestId<HTMLSelectElement>('preset-select').value).toBe(THIRD.meta.id);
     expect(byTestId('hazard-text').textContent).toBe(bezelText(THIRD, 'FAULTY'));
-    expect(readout()).toBe('T = 0 / 0');
-    expect(bfsText()).toContain(BFS_IDLE_TEXT);
-    expect(byTestId<HTMLButtonElement>('export-json').disabled).toBe(true);
+    expect(readout()).toBe(`T = ${n} / ${n}`);
+    expect(bfsText()).not.toContain(BFS_IDLE_TEXT);
+    expect(bfsText()).toContain('VIOLATION');
+    expect(byTestId<HTMLButtonElement>('export-json').disabled).toBe(false);
+    // The Plant Status Hazard_Banner shows DANGER on the violating cycle.
+    expect(document.querySelector('.rs-plant__banner')?.getAttribute('data-hazard')).toBe('danger');
   });
 });
 

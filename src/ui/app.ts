@@ -28,7 +28,7 @@ import { PRESET_REGISTRY } from '../presets/index';
 import type { Preset } from '../presets/index';
 import { parseIlToCircuit, serializeCircuitToIl } from '../plc/index';
 import type { PlcState, Program } from '../plc/index';
-import type { Invariant } from '../verifier/index';
+import type { BlameReport, Invariant } from '../verifier/index';
 import { CrtRenderer, computePlotRect } from '../crt/renderer';
 import { columnWidthFor } from '../crt/waveformLayout';
 import { decideAudioCue } from './audioCue';
@@ -38,7 +38,7 @@ import { createDiagnosticStrip } from './diagnosticStrip';
 import type { FmeaTraceSelection } from './diagnosticStrip';
 import { FuzzClient } from './fuzzClient';
 import { wireArrowKeys } from './keyboard';
-import { computeLadderLayout } from './ladderLayout';
+import { LADDER_METRICS, computeLadderLayout } from './ladderLayout';
 import type { LadderLayout } from './ladderLayout';
 import {
   LADDER_FALLBACK_MESSAGE,
@@ -334,6 +334,42 @@ function createLadderPanel(
       }
     }
 
+    /**
+     * Brings the blamed rung of a fresh counterexample into view inside the ladder panel, so the
+     * red rung is on screen at first paint instead of below the fold. Scrolls the panel itself
+     * (never the page) and only when the Preset, variant, trace source or blamed rung differ from
+     * the last reveal, so a live edit or scrubbing back and forth never yanks the view. A rung the
+     * user picked in the Blame_Readout is handled by the marker above instead.
+     */
+    let revealedKey: string | undefined;
+    function revealBlamedRung(layout: LadderLayout, frame: Frame, blame: BlameReport | undefined): void {
+      if (frame.clickedRungIndex !== undefined) return;
+      const rungIndex = blame?.entries.find((entry) => entry.rungIndex >= 0)?.rungIndex;
+      const geometry = rungIndex === undefined ? undefined : layout.rungs[rungIndex];
+      if (rungIndex === undefined || geometry === undefined) return;
+      const { presetIndex, variant, activeTimeline } = frame.session;
+      const key = `${presetIndex}:${variant}:${activeTimeline.source}:${rungIndex}`;
+      if (key === revealedKey) return;
+      revealedKey = key;
+      // Snap to a rung boundary (the middle of the gap above a rung) so no rung is sliced at the
+      // top edge. Start at the rung above the blamed one for context when both fit; otherwise use
+      // the largest boundary the panel can actually scroll to (it clamps at its scroll height)
+      // that still shows the whole blamed rung.
+      const gap = LADDER_METRICS.rungGap / 2;
+      const gapAbove = (rungY: number): number => stage.offsetTop + rungY - gap;
+      const previous = layout.rungs[rungIndex - 1];
+      const wanted = gapAbove((previous ?? geometry).y);
+      const blamedBottom = stage.offsetTop + geometry.y + geometry.height + gap;
+      const viewHeight = section.clientHeight;
+      const wantedTop =
+        blamedBottom > wanted + viewHeight ? gapAbove(geometry.y) : wanted;
+      const maxScroll = Math.max(0, section.scrollHeight - viewHeight);
+      const limit = Math.min(wantedTop, maxScroll);
+      const boundaries = [0, ...layout.rungs.map((rung) => gapAbove(rung.y))];
+      const fitting = boundaries.filter((b) => b >= 0 && b <= limit && b + viewHeight >= blamedBottom);
+      section.scrollTop = Math.round(fitting.length > 0 ? Math.max(...fitting) : limit);
+    }
+
     wireLadderClick(
       canvas,
       () => (prepared === undefined || prepared.ctx === undefined ? undefined : prepared.layout),
@@ -411,6 +447,7 @@ function createLadderPanel(
 
       // Blame highlighting only while the Selected_Cycle is a Violating_Cycle (Req 7.8, 7.9).
       const blame = frame.violating ? selectBlameReport(frame.session, registry) : undefined;
+      revealBlamedRung(prepared.layout, frame, blame);
       drawLadder(
         prepared.ctx,
         prepared.layout,
@@ -708,9 +745,14 @@ export function mountInstrument(root: HTMLElement): void {
           onCopyLink: copyProofLink,
         },
         callbacks: {
+          // Switching Preset behaves like startup: select, run BFS Verify, and land the
+          // Selected_Cycle on the Violating_Cycle, so the new Preset never shows an empty grid.
+          // The reducer's SELECT_PRESET itself stays a pure reset (empty timeline).
           onSelectPreset: (presetId) => {
             cancelFuzzIfRunning();
             session.dispatch({ type: 'SELECT_PRESET', presetId });
+            session.dispatch({ type: 'RUN_VERIFY' });
+            showViolation();
           },
           onVerify: () => session.dispatch({ type: 'RUN_VERIFY' }),
           onFuzz: () => {
