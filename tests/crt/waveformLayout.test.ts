@@ -578,3 +578,76 @@ describe('Feature: instrument-ui, Property 45: Column width fits the plot for ev
     expect(columnWidthFor(0, 640)).toBe(0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Property 34 (Waveform_Layout half)
+// ---------------------------------------------------------------------------
+
+describe('Feature: instrument-ui, Property 34: Pure layout determinism (Waveform_Layout half)', () => {
+  /** **Validates: Requirements 9.14** */
+  it('returns deeply equal layouts for repeated calls and for structurally equal fresh copies of the inputs', () => {
+    fc.assert(
+      fc.property(scenarioArb, ({ program, timeline, mapping }) => {
+        const first = computeWaveformLayout(program, timeline, mapping);
+        const second = computeWaveformLayout(program, timeline, mapping);
+        expect(second).toEqual(first);
+        expect(JSON.stringify(second)).toBe(JSON.stringify(first));
+
+        const copyLayout = computeWaveformLayout(
+          structuredClone(program),
+          structuredClone(timeline),
+          structuredClone(mapping),
+        );
+        expect(copyLayout).toEqual(first);
+        expect(JSON.stringify(copyLayout)).toBe(JSON.stringify(first));
+      }),
+      { seed: SEED, numRuns: NUM_RUNS },
+    );
+  });
+
+  /** **Validates: Requirements 9.14** */
+  it('does not mutate its arguments and does not depend on earlier calls', () => {
+    fc.assert(
+      fc.property(scenarioArb, scenarioArb, (a, b) => {
+        const before = JSON.stringify([a.program, a.timeline, a.mapping]);
+        const alone = computeWaveformLayout(a.program, a.timeline, a.mapping);
+        // An unrelated call in between must not change the result for `a`.
+        computeWaveformLayout(b.program, b.timeline, b.mapping);
+        const after = computeWaveformLayout(a.program, a.timeline, a.mapping);
+        expect(after).toEqual(alone);
+        expect(JSON.stringify([a.program, a.timeline, a.mapping])).toBe(before);
+      }),
+      { seed: SEED, numRuns: NUM_RUNS },
+    );
+  });
+
+  describe.each(PRESET_REGISTRY.map((preset) => [preset.meta.id, preset] as const))(
+    'preset %s',
+    (id, preset) => {
+      /** **Validates: Requirements 9.14** */
+      it('is deterministic for both variants with the preset Plant_Mapping', () => {
+        const mapping = plantMappingFor(id);
+        const variants: readonly (readonly [Variant, Program])[] = [
+          ['FAULTY', preset.faulty],
+          ['FIXED', preset.fixed],
+        ];
+        for (const [variant, program] of variants) {
+          fc.assert(
+            fc.property(inputSequenceArbitrary(program, 0, 15), (inputs) => {
+              const timeline: ActiveTimeline = {
+                source: 'FUZZ',
+                variant,
+                steps: replayTrace(program, inputs),
+              };
+              const first = computeWaveformLayout(program, timeline, mapping);
+              const second = computeWaveformLayout(program, timeline, mapping);
+              expect(second).toEqual(first);
+              expect(JSON.stringify(second)).toBe(JSON.stringify(first));
+            }),
+            { seed: SEED, numRuns: 50 },
+          );
+        }
+      });
+    },
+  );
+});

@@ -16,6 +16,8 @@ import type {
   SeriesPath,
 } from '../plc/index';
 import { formatTagRef } from '../verifier/index';
+import { tagLabel } from './plainEnglish';
+import type { PlantMapping } from './plantMapping';
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -91,10 +93,12 @@ export const LADDER_METRICS = {
   topMargin: 16,
   bottomMargin: 16,
   rightMargin: 24,
-  /** Space left of the left rail for the rung index and id (Req 6.7). */
+  /** Minimum space left of the left rail for the rung index and id (Req 6.7); grows with the id. */
   labelWidth: 112,
   rungGap: 16,
+  /** Minimum contact box width; the layout widens every contact box to fit its longest label. */
   contactBoxWidth: 88,
+  /** Minimum output box width; the layout widens every output box to fit its longest label. */
   outputBoxWidth: 128,
   boxHeight: 68,
   /** Horizontal wire room per box cell (split evenly on both sides of the box). */
@@ -104,9 +108,227 @@ export const LADDER_METRICS = {
 } as const;
 
 const M = LADDER_METRICS;
-const CELL_W = M.contactBoxWidth + M.hGap;
-const OUT_CELL_W = M.outputBoxWidth + M.hGap;
 const ROW_H = M.boxHeight + M.vGap;
+
+// ---------------------------------------------------------------------------
+// Deterministic text metrics (no canvas measureText: the layout stays pure)
+// ---------------------------------------------------------------------------
+
+/** Font sizes (CSS px) the Ladder_Renderer draws labels at; the layout sizes boxes from them. */
+export const LADDER_FONTS = {
+  /** Mnemonic-only title (`][`, `( )`, ...). */
+  mnemonic: 16,
+  /** Longer title such as `TON Purge_TMR`. */
+  longTitle: 12,
+  detail: 11,
+  sub: 9,
+  railIndex: 12,
+  railId: 10,
+} as const;
+
+/** Horizontal padding between a box edge and its text, per side. */
+export const BOX_TEXT_PAD = 6;
+/** Horizontal padding between the canvas edge / rail and rung header text, per side. */
+export const RUNG_LABEL_PAD = 8;
+
+/** Monospace advance as a fraction of the font size (6/10 em). */
+const CHAR_ADVANCE_TENTHS = 6;
+
+/** Estimated width in px of `text` in a monospace font of `fontPx`. Integer math, so exact. */
+export function estimateTextWidth(text: string, fontPx: number): number {
+  return Math.ceil((text.length * fontPx * CHAR_ADVANCE_TENTHS) / 10);
+}
+
+/** The largest font size <= `nominalPx` (floor 1) whose estimated width fits `maxWidth`. */
+export function fitFontPx(text: string, nominalPx: number, maxWidth: number): number {
+  for (let px = nominalPx; px > 1; px -= 1) {
+    if (estimateTextWidth(text, px) <= maxWidth) {
+      return px;
+    }
+  }
+  return 1;
+}
+
+/** Title font: the big relay symbol for a bare mnemonic, smaller when a timer name follows. */
+export function titleFontPx(title: string): number {
+  return title.length > 4 ? LADDER_FONTS.longTitle : LADDER_FONTS.mnemonic;
+}
+
+/** Title text of an output box: `TON <timer>` for timers, else the mnemonic alone. */
+export function outputTitle(mnemonic: string, timerName: string | undefined): string {
+  return timerName === undefined ? mnemonic : `${mnemonic} ${timerName}`;
+}
+
+/**
+ * Greedy word wrap into lines whose estimated width fits `maxWidth` at `fontPx`. A word longer
+ * than a line is split by characters, so no line ever exceeds `maxWidth` (except a single
+ * character wider than `maxWidth`, which is still emitted whole).
+ */
+export function wrapText(text: string, fontPx: number, maxWidth: number): string[] {
+  let maxChars = Math.max(1, Math.floor((Math.floor(maxWidth) * 10) / (fontPx * CHAR_ADVANCE_TENTHS)));
+  while (maxChars > 1 && estimateTextWidth('x'.repeat(maxChars), fontPx) > maxWidth) {
+    maxChars -= 1;
+  }
+  const lines: string[] = [];
+  let current = '';
+  for (const word of text.split(' ')) {
+    let rest = word;
+    while (rest.length > maxChars) {
+      if (current.length > 0) {
+        lines.push(current);
+        current = '';
+      }
+      lines.push(rest.slice(0, maxChars));
+      rest = rest.slice(maxChars);
+    }
+    if (rest.length === 0) {
+      continue;
+    }
+    if (current.length === 0) {
+      current = rest;
+    } else if (current.length + 1 + rest.length <= maxChars) {
+      current = `${current} ${rest}`;
+    } else {
+      lines.push(current);
+      current = rest;
+    }
+  }
+  if (current.length > 0) {
+    lines.push(current);
+  }
+  return lines;
+}
+
+/** Wrapped sub-label: font size and lines, every line fitting `innerWidth`. */
+export interface SubLabelFit {
+  readonly fontPx: number;
+  readonly lines: readonly string[];
+}
+
+/** Sub-label lines allowed at each font size: two at the nominal size, three when shrunk. */
+function subLineLimit(fontPx: number): number {
+  return fontPx >= LADDER_FONTS.sub ? 2 : 3;
+}
+
+/**
+ * Fits a plain-English sub-label into `innerWidth` without truncating it: wraps at the nominal
+ * size (at most two lines), then shrinks the font and allows a third line.
+ */
+export function fitSubLabel(text: string, innerWidth: number): SubLabelFit {
+  let last: SubLabelFit = { fontPx: LADDER_FONTS.sub, lines: [] };
+  for (let px: number = LADDER_FONTS.sub; px >= 5; px -= 1) {
+    last = { fontPx: px, lines: wrapText(text, px, innerWidth) };
+    if (last.lines.length <= subLineLimit(px)) {
+      return last;
+    }
+  }
+  return last;
+}
+
+/** Smallest inner width at which `text` wraps into at most two lines at the nominal sub size. */
+function subInnerWidthNeeded(text: string): number {
+  const full = estimateTextWidth(text, LADDER_FONTS.sub);
+  let width = 0;
+  for (const word of text.split(' ')) {
+    width = Math.max(width, estimateTextWidth(word, LADDER_FONTS.sub));
+  }
+  for (; width < full; width += 1) {
+    if (wrapText(text, LADDER_FONTS.sub, width).length <= subLineLimit(LADDER_FONTS.sub)) {
+      return width;
+    }
+  }
+  return full;
+}
+
+/** Inner text width a box needs for a title, a detail line, and a sub-label. */
+function innerWidthNeeded(title: string, detail: string, sub: string): number {
+  return Math.max(
+    estimateTextWidth(title, titleFontPx(title)),
+    estimateTextWidth(detail, LADDER_FONTS.detail),
+    subInnerWidthNeeded(sub),
+  );
+}
+
+/** Req 6.6: compact plain-English sub-label of a contact. */
+export function contactSubLabel(contact: Contact, mapping: PlantMapping): string {
+  const name = tagLabel(contact.ref.name, mapping);
+  return contact.kind === 'XIC' ? `if ${name} ON` : `if ${name} OFF`;
+}
+
+/** Req 6.6: compact plain-English sub-label of an output instruction. */
+export function outputSubLabel(output: OutputInstruction, mapping: PlantMapping): string {
+  switch (output.op) {
+    case 'OTE':
+      return `${tagLabel(output.target, mapping)} follows rung`;
+    case 'OTL':
+      return `latch ${tagLabel(output.target, mapping)}`;
+    case 'OTU':
+      return `unlatch ${tagLabel(output.target, mapping)}`;
+    case 'TON':
+      return `delay ${tagLabel(output.timer, mapping)}`;
+  }
+}
+
+/** Box width whose inner area (width minus padding) holds `inner`, never below `minimum`. */
+function boxWidthFor(inner: number, minimum: number): number {
+  return Math.max(minimum, inner + 2 * BOX_TEXT_PAD);
+}
+
+/** Uniform per-kind box widths for one Program, so series columns stay aligned. */
+interface BoxDims {
+  readonly contactW: number;
+  readonly outputW: number;
+  readonly cellW: number;
+  readonly outCellW: number;
+}
+
+function forEachContact(path: SeriesPath, visit: (contact: Contact) => void): void {
+  for (const element of path.elements) {
+    if (element.type === 'contact') {
+      visit(element.contact);
+    } else {
+      for (const p of element.branch.paths) {
+        forEachContact(p, visit);
+      }
+    }
+  }
+}
+
+function computeBoxDims(program: Program, mapping: PlantMapping): BoxDims {
+  let contactInner = 0;
+  let outputInner = 0;
+  for (const rung of program.rungs) {
+    forEachContact(rung.network.path, (contact) => {
+      contactInner = Math.max(
+        contactInner,
+        innerWidthNeeded(
+          mnemonicFor(contact),
+          formatTagRef(contact.ref),
+          contactSubLabel(contact, mapping),
+        ),
+      );
+    });
+    for (const output of rung.outputs) {
+      const sub = outputSubLabel(output, mapping);
+      if (output.op === 'TON') {
+        const preset = program.timers.find((t) => t.name === output.timer)?.preset ?? 0;
+        const text = timerBoxText(output.timer, preset, preset);
+        outputInner = Math.max(
+          outputInner,
+          innerWidthNeeded(outputTitle(mnemonicFor(output), text.name), text.counts, sub),
+        );
+      } else {
+        outputInner = Math.max(
+          outputInner,
+          innerWidthNeeded(mnemonicFor(output), outputTagLabel(output), sub),
+        );
+      }
+    }
+  }
+  const contactW = boxWidthFor(contactInner, M.contactBoxWidth);
+  const outputW = boxWidthFor(outputInner, M.outputBoxWidth);
+  return { contactW, outputW, cellW: contactW + M.hGap, outCellW: outputW + M.hGap };
+}
 
 // ---------------------------------------------------------------------------
 // Labels (Req 6.4, 6.5, 7.7)
@@ -179,6 +401,7 @@ function makeWire(
 
 interface RungContext {
   readonly rungIndex: number;
+  readonly dims: BoxDims;
   readonly boxes: SymbolBox[];
   readonly wires: WireSegment[];
   nextContact: number;
@@ -223,7 +446,7 @@ function placePath(ctx: RungContext, path: SeriesPath, x: number, y: number, inp
         contactIndex,
         x: boxX,
         y: y + M.vGap / 2,
-        width: M.contactBoxWidth,
+        width: ctx.dims.contactW,
         height: M.boxHeight,
         mnemonic: mnemonicFor(element.contact),
         tagLabel: formatTagRef(element.contact.ref),
@@ -231,17 +454,17 @@ function placePath(ctx: RungContext, path: SeriesPath, x: number, y: number, inp
       ctx.wires.push(makeWire(ctx.rungIndex, cx, midY, boxX, midY, cur));
       cur = seriesWith(cur, [[contactIndex]]);
       ctx.wires.push(
-        makeWire(ctx.rungIndex, boxX + M.contactBoxWidth, midY, cx + CELL_W, midY, cur),
+        makeWire(ctx.rungIndex, boxX + ctx.dims.contactW, midY, cx + ctx.dims.cellW, midY, cur),
       );
-      cx += CELL_W;
+      cx += ctx.dims.cellW;
     } else {
       const placed = placeBranch(ctx, element.branch, cx, y, cur);
       cur = placed.out;
       rows = Math.max(rows, placed.rows);
-      cx += placed.cols * CELL_W;
+      cx += placed.cols * ctx.dims.cellW;
     }
   }
-  return { cols: (cx - x) / CELL_W, rows, out: cur };
+  return { cols: (cx - x) / ctx.dims.cellW, rows, out: cur };
 }
 
 /** Places parallel paths stacked from `y` downward, joined by connectors on both sides. */
@@ -255,7 +478,7 @@ function placeBranch(
   if (branch.paths.length === 0) {
     // A Branch with no paths evaluates FALSE: an unpowered stub keeps the rung connected.
     const midY = y + ROW_H / 2;
-    ctx.wires.push(makeWire(ctx.rungIndex, x, midY, x + CELL_W, midY, []));
+    ctx.wires.push(makeWire(ctx.rungIndex, x, midY, x + ctx.dims.cellW, midY, []));
     return { cols: 1, rows: 1, out: [] };
   }
 
@@ -273,12 +496,12 @@ function placeBranch(
   for (const p of placed) {
     cols = Math.max(cols, p.cols);
   }
-  const rightX = x + cols * CELL_W;
+  const rightX = x + cols * ctx.dims.cellW;
   const out: number[][] = [];
 
   placed.forEach((p, i) => {
     const midY = (tops[i] as number) + ROW_H / 2;
-    const endX = x + p.cols * CELL_W;
+    const endX = x + p.cols * ctx.dims.cellW;
     if (endX < rightX) {
       ctx.wires.push(makeWire(ctx.rungIndex, endX, midY, rightX, midY, p.out));
     }
@@ -310,23 +533,30 @@ function outputTagLabel(output: OutputInstruction): string {
  * to right with Branch paths stacked; outputs stacked at the right end of each rung.
  * One symbol box per Contact and per Output_Instruction; boxes never overlap.
  */
-export function computeLadderLayout(program: Program): LadderLayout {
+export function computeLadderLayout(program: Program, mapping: PlantMapping = []): LadderLayout {
+  const dims = computeBoxDims(program, mapping);
   let maxCols = 0;
-  for (const rung of program.rungs) {
+  let headerInner = 0;
+  program.rungs.forEach((rung, i) => {
     maxCols = Math.max(maxCols, measurePathCols(rung.network.path));
-  }
-  const leftRailX = M.labelWidth;
-  const outBusX = leftRailX + maxCols * CELL_W;
-  const rightRailX = outBusX + OUT_CELL_W;
+    headerInner = Math.max(
+      headerInner,
+      estimateTextWidth(`R${i}`, LADDER_FONTS.railIndex),
+      estimateTextWidth(rung.id, LADDER_FONTS.railId),
+    );
+  });
+  const leftRailX = Math.max(M.labelWidth, headerInner + 2 * RUNG_LABEL_PAD);
+  const outBusX = leftRailX + maxCols * dims.cellW;
+  const rightRailX = outBusX + dims.outCellW;
 
   const rungs: RungGeometry[] = [];
   let y: number = M.topMargin;
 
   program.rungs.forEach((rung, rungIndex) => {
-    const ctx: RungContext = { rungIndex, boxes: [], wires: [], nextContact: 0 };
+    const ctx: RungContext = { rungIndex, dims, boxes: [], wires: [], nextContact: 0 };
     const net = placePath(ctx, rung.network.path, leftRailX, y, ALWAYS);
     const midY = y + ROW_H / 2;
-    const netEndX = leftRailX + net.cols * CELL_W;
+    const netEndX = leftRailX + net.cols * dims.cellW;
     const outputs = rung.outputs;
 
     if (netEndX < outBusX) {
@@ -347,14 +577,14 @@ export function computeLadderLayout(program: Program): LadderLayout {
         outputIndex,
         x: boxX,
         y: rowTop + M.vGap / 2,
-        width: M.outputBoxWidth,
+        width: dims.outputW,
         height: M.boxHeight,
         mnemonic: mnemonicFor(output),
         tagLabel: outputTagLabel(output),
       });
       ctx.wires.push(makeWire(rungIndex, outBusX, rowMid, boxX, rowMid, net.out));
       ctx.wires.push(
-        makeWire(rungIndex, boxX + M.outputBoxWidth, rowMid, rightRailX, rowMid, net.out),
+        makeWire(rungIndex, boxX + dims.outputW, rowMid, rightRailX, rowMid, net.out),
       );
       if (outputIndex > 0) {
         ctx.wires.push(makeWire(rungIndex, outBusX, rowMid - ROW_H, outBusX, rowMid, net.out));

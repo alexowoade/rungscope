@@ -17,6 +17,8 @@ export default defineConfig({
           name: 'unit',
           include: ['tests/**/*.test.ts'],
           exclude: PERF_TESTS,
+          // Vitest blanks CSS modules (even `?raw`) unless included; the style guards read the real file.
+          css: { include: [/src\/style\.css/] },
           sequence: { groupOrder: 0 },
         },
       },

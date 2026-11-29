@@ -222,7 +222,7 @@ step is followed immediately by the property and unit tests that lock it in.
 - [x] 16. Checkpoint - Ensure all tests pass
   - Ensure all tests pass, ask the user if questions arise.
 
-- [ ] 17. ladderLayout.ts — Ladder_Layout
+- [x] 17. ladderLayout.ts — Ladder_Layout
   - [x] 17.1 Create `src/ui/ladderLayout.ts` with `SymbolBox`, `WireSegment`, `RungGeometry`, `LadderLayout`, `computeLadderLayout`, `mnemonicFor`, and a `timerBoxText` helper
     - _Requirements: 6.1, 6.2, 6.3, 6.4, 6.5, 6.6, 6.7, 6.8, 6.9, 6.10, 7.7_
   - [x] 17.2 Write property test for layout ordering
@@ -237,14 +237,14 @@ step is followed immediately by the property and unit tests that lock it in.
   - [x] 17.5 Write property test for completeness and non-overlap
     - **Property 32: Ladder layout completeness and non-overlap**
     - **Validates: Requirements 6.8**
-  - [ ] 17.6 Write property test for contact order against real `RungTraceEntry` values from the three Presets plus generated Programs
+  - [x] 17.6 Write property test for contact order against real `RungTraceEntry` values from the three Presets plus generated Programs
     - **Property 33: Contact order matches the engine's trace order**
     - **Validates: Requirements 6.9**
-  - [ ] 17.7 Write property test for `computeLadderLayout` determinism
+  - [x] 17.7 Write property test for `computeLadderLayout` determinism
     - **Property 34: Pure layout determinism (Ladder_Layout half)**
     - **Validates: Requirements 6.10**
 
-- [ ] 18. waveformLayout.ts — Waveform_Layout
+- [x] 18. waveformLayout.ts — Waveform_Layout
   - [x] 18.1 Create `src/crt/waveformLayout.ts` with `Channel`, `WaveformLayout`, `computeWaveformLayout`, `playheadX`, `firstViolatingCycle`, `faultCursorX`, and `columnWidthFor`
     - _Requirements: 9.4, 9.5, 9.6, 9.9, 9.10, 9.13, 9.14, 9.15_
   - [x] 18.2 Write property test for channel order and value sourcing
@@ -259,180 +259,199 @@ step is followed immediately by the property and unit tests that lock it in.
   - [x] 18.5 Write property test for column width fit over N=0..15
     - **Property 45: Column width fits the plot for every timeline length up to 15**
     - **Validates: Requirements 9.15**
-  - [ ] 18.6 Write property test for `computeWaveformLayout` determinism
+  - [x] 18.6 Write property test for `computeWaveformLayout` determinism
     - **Property 34: Pure layout determinism (Waveform_Layout half)**
     - **Validates: Requirements 9.14**
 
-- [ ] 19. Checkpoint - Ensure all tests pass
+- [x] 19. Checkpoint - Ensure all tests pass
   - Ensure all tests pass, ask the user if questions arise.
 
-- [ ] 20. receiptFormatter.ts — Receipt_Formatter
-  - [ ] 20.1 Create `src/ui/receiptFormatter.ts` with `ExportedReceipt`, `buildExportedReceipt`, `formatReceiptJson`, `parseReceiptJson`, `formatReceiptMarkdown`, and `receiptFileBaseName`
+- [x] 20. receiptFormatter.ts — Receipt_Formatter
+  - [x] 20.1 Create `src/ui/receiptFormatter.ts` with `ExportedReceipt`, `buildExportedReceipt`, `formatReceiptJson`, `parseReceiptJson`, `formatReceiptMarkdown`, and `receiptFileBaseName`
     - _Requirements: 17.3, 17.4, 17.5, 17.6, 17.7, 17.8, 17.9, 17.11, 17.13_
-  - [ ] 20.2 Write property test for export enablement and receipt shape
+  - [x] 20.2 Write property test for export enablement and receipt shape
     - **Property 54: Export enablement and receipt shape**
     - **Validates: Requirements 17.2, 17.3, 17.4, 17.5, 17.6**
-  - [ ] 20.3 Write property test for exact JSON formatting
+  - [x] 20.3 Write property test for exact JSON formatting
     - **Property 55: JSON formatting is exact**
     - **Validates: Requirements 17.7**
-  - [ ] 20.4 Write property test for Markdown structure
+  - [x] 20.4 Write property test for Markdown structure
     - **Property 56: Markdown structure is present**
     - **Validates: Requirements 17.8**
-  - [ ] 20.5 Write property test for the receipt round-trip
+  - [x] 20.5 Write property test for the receipt round-trip
     - **Property 57: Receipt round-trip**
     - **Validates: Requirements 17.10**
-  - [ ] 20.6 Write property test for malformed-input parsing
+  - [x] 20.6 Write property test for malformed-input parsing
     - **Property 58: Receipt parsing never throws on malformed input**
     - **Validates: Requirements 17.11**
-  - [ ] 20.7 Write property test for deterministic, timestamp-free formatting
+  - [x] 20.7 Write property test for deterministic, timestamp-free formatting
     - **Property 59: Receipt formatting is deterministic and timestamp-free**
     - **Validates: Requirements 17.12**
-  - [ ] 20.8 Write property test for file naming
+  - [x] 20.8 Write property test for file naming
     - **Property 60: Receipt file naming**
     - **Validates: Requirements 17.13**
-  - [ ] 20.9 Write property test for end-to-end receipt determinism across two parallel `SessionController`s
+  - [x] 20.9 Write property test for end-to-end receipt determinism across two parallel `SessionController`s
     - **Property 61: End-to-end receipt determinism**
     - **Validates: Requirements 18.7**
 
-- [ ] 21. audioCue.ts — decideAudioCue
-  - [ ] 21.1 Create `src/ui/audioCue.ts` with `decideAudioCue` and `muteLabel`
+- [x] 21. audioCue.ts — decideAudioCue
+  - [x] 21.1 Create `src/ui/audioCue.ts` with `decideAudioCue` and `muteLabel`
     - _Requirements: 16.4_
-  - [ ] 21.2 Write property test for `decideAudioCue` correctness
+  - [x] 21.2 Write property test for `decideAudioCue` correctness
     - **Property 52: `decideAudioCue` correctness**
     - **Validates: Requirements 16.2, 16.5, 16.6, 16.7**
 
-- [ ] 22. Checkpoint - Ensure all tests pass
+- [x] 22. Checkpoint - Ensure all tests pass
   - Ensure all tests pass, ask the user if questions arise.
 
-- [ ] 23. Fuzz_Protocol types
-  - [ ] 23.1 Create `src/workers/protocol.ts` with `FuzzRequestMessage`, `FuzzStartedMessage`, `FuzzResultMessage`, `FuzzFailureMessage`, and `FuzzResponseMessage`
+- [x] 23. Fuzz_Protocol types
+  - [x] 23.1 Create `src/workers/protocol.ts` with `FuzzRequestMessage`, `FuzzStartedMessage`, `FuzzResultMessage`, `FuzzFailureMessage`, and `FuzzResponseMessage`
     - _Requirements: 14.3_
 
-- [ ] 24. Fuzz_Worker
-  - [ ] 24.1 Create `src/workers/fuzzWorker.ts`
+- [x] 24. Fuzz_Worker
+  - [x] 24.1 Create `src/workers/fuzzWorker.ts`
     - On a `FuzzRequestMessage`, post `started`, run `fuzzProgram` synchronously, and post `result`, or catch a thrown error and post `failure`; type the Worker global scope with a local `/// <reference lib="webworker" />` confined to this file so the project-wide `tsconfig.json` `lib` list is untouched; the only module outside tests importing `fuzzProgram`
     - _Requirements: 14.1, 14.2, 14.11_
-  - [ ] 24.2 Write a unit test in `tests/workers/fuzzWorker.test.ts` using a simulated `self`/`postMessage` harness
+  - [x] 24.2 Write a unit test in `tests/workers/fuzzWorker.test.ts` using a simulated `self`/`postMessage` harness
     - Asserts the `started` → `result`/`failure` message sequence and the exact protocol shapes
     - _Requirements: 14.1, 14.2, 14.3_
 
-- [ ] 25. Fuzz_Client
-  - [ ] 25.1 Create `src/ui/fuzzClient.ts` with the `FuzzClient` class (`supported`, `post`, `cancel`)
+- [x] 25. Fuzz_Client
+  - [x] 25.1 Create `src/ui/fuzzClient.ts` with the `FuzzClient` class (`supported`, `post`, `cancel`)
     - Discards responses whose `requestId` is not the latest; wraps `new Worker(...)` construction in `try/catch` to set `supported`; `cancel()` terminates the Worker and clears it for the next request
     - _Requirements: 14.5, 14.6, 14.9_
-  - [ ] 25.2 Write unit tests in `tests/ui/fuzzClient.test.ts` using a fake Worker
+  - [x] 25.2 Write unit tests in `tests/ui/fuzzClient.test.ts` using a fake Worker
     - Request posting, stale-response discarding, cancellation, `failure` responses, and the unsupported-Worker case
     - _Requirements: 14.5, 14.6, 14.9, 19.9_
 
-- [ ] 26. Checkpoint - Ensure all tests pass
+- [x] 26. Checkpoint - Ensure all tests pass
   - Ensure all tests pass, ask the user if questions arise.
 
-- [ ] 27. ladderRenderer.ts — Ladder_Renderer
-  - [ ] 27.1 Create `src/ui/ladderRenderer.ts` with the pure helpers `contactColor`, `wireIsPowered`, `railColor`, `outputColor`, `isBlamedRung`, `isBlamedContact`, `accessibleSummary`, `snapshotForCycle`, plus `drawLadder` and `hitTestSymbolBox`
+- [x] 27. ladderRenderer.ts — Ladder_Renderer
+  - [x] 27.1 Create `src/ui/ladderRenderer.ts` with the pure helpers `contactColor`, `wireIsPowered`, `railColor`, `outputColor`, `isBlamedRung`, `isBlamedContact`, `accessibleSummary`, `snapshotForCycle`, plus `drawLadder` and `hitTestSymbolBox`
     - _Requirements: 7.1, 7.3, 7.4, 7.5, 7.6, 7.8, 7.9, 7.11_
-  - [ ] 27.2 Write property test for trace-step selection
+  - [x] 27.2 Write property test for trace-step selection
     - **Property 36: Selected cycle reads the correct trace step**
     - **Validates: Requirements 7.1**
-  - [ ] 27.3 Write property test for energization color mapping
+  - [x] 27.3 Write property test for energization color mapping
     - **Property 37: Energization color mapping**
     - **Validates: Requirements 7.3, 7.4, 7.5, 7.6**
-  - [ ] 27.4 Write property test for blame highlighting
+  - [x] 27.4 Write property test for blame highlighting
     - **Property 38: Blame highlighting marks exactly the named rungs and contacts**
     - **Validates: Requirements 7.8, 7.9**
-  - [ ] 27.5 Write property test for the accessible summary
+  - [x] 27.5 Write property test for the accessible summary
     - **Property 39: Accessible ladder summary content**
     - **Validates: Requirements 7.11**
-  - [ ] 27.6 Write unit tests for `drawLadder` and hover wiring
+  - [x] 27.6 Write unit tests for `drawLadder` and hover wiring
     - T=0 draws every element de-energized with `ACC=0`; a Selected_Cycle change redraws before the next animation frame; a missing 2D context renders a named fallback message and leaves other regions operational; hover shows/hides the Ladder_Tooltip
     - _Requirements: 7.2, 7.10, 1.9, 8.4, 8.5_
 
-- [ ] 28. crt/renderer.ts — CRT_Renderer
-  - [ ] 28.1 Create `src/crt/renderer.ts` drawing the graticule, Channel polylines, scanlines, Playhead, Fault_Cursor, and sweep head, using `backingStoreSize`, `PALETTE`, and `computeWaveformLayout`, scheduled with `requestAnimationFrame`
+- [x] 28. crt/renderer.ts — CRT_Renderer
+  - [x] 28.1 Create `src/crt/renderer.ts` drawing the graticule, Channel polylines, scanlines, Playhead, Fault_Cursor, and sweep head, using `backingStoreSize`, `PALETTE`, and `computeWaveformLayout`, scheduled with `requestAnimationFrame`
     - _Requirements: 9.1, 9.2, 9.3, 9.7, 9.8, 9.11, 9.12_
-  - [ ] 28.2 Write unit tests for sizing, redraw-on-resize, and scheduling
+  - [x] 28.2 Write unit tests for sizing, redraw-on-resize, and scheduling
     - Backing store resizes and redraws on CSS size/DPR change; graticule divisions, polyline color/glow, and scanline alpha; brighter sweep head while playing; redraw scheduling continues while `Fuzz_Telemetry.status === 'RUNNING'`; all N+1 columns fit without horizontal scroll for every N in 0..15; missing 2D context renders a named fallback message
     - _Requirements: 9.1, 9.2, 9.3, 9.7, 9.8, 9.11, 9.12, 9.15, 1.9_
 
-- [ ] 29. audioEngine.ts — Audio_Engine
-  - [ ] 29.1 Create `src/ui/audioEngine.ts` with the `AudioEngine` class (`available`, `unmute`, `mute`, `playCue`)
+- [x] 29. audioEngine.ts — Audio_Engine
+  - [x] 29.1 Create `src/ui/audioEngine.ts` with the `AudioEngine` class (`available`, `unmute`, `mute`, `playCue`)
     - Synthesizes both cues from oscillator/gain nodes with zero audio asset files; `unmute` creates or resumes the `AudioContext`
     - _Requirements: 16.3, 16.10_
-  - [ ] 29.2 Write property test for synthesis parameter bounds against a fake Web Audio graph
+  - [x] 29.2 Write property test for synthesis parameter bounds against a fake Web Audio graph
     - **Property 53: Audio cue synthesis parameter bounds**
     - **Validates: Requirements 16.8, 16.9**
-  - [ ] 29.3 Write unit tests for muted startup and the unavailable-constructor case
+  - [x] 29.3 Write unit tests for muted startup and the unavailable-constructor case
     - No `AudioContext` created before `unmute`; `available` is `false` and output stays disabled when no `AudioContext` constructor exists
     - _Requirements: 16.1, 16.11_
 
-- [ ] 30. Checkpoint - Ensure all tests pass
+- [x] 30. Checkpoint - Ensure all tests pass
   - Ensure all tests pass, ask the user if questions arise.
 
-- [ ] 31. Bezel_Bar, Plant_Panel, Diagnostic_Strip DOM panels
-  - [ ] 31.1 Create `src/ui/bezel.ts`
+- [x] 31. Bezel_Bar, Plant_Panel, Diagnostic_Strip DOM panels
+  - [x] 31.1 Create `src/ui/bezel.ts`
     - Preset_Selector, Verify_Button, Fuzz_Button, Fix_Toggle, Export_Buttons, Mute_Toggle, Digest_Badge, wired to the `session.ts` selectors; downloads via a Blob object URL with its media type, revoking the URL after download starts
     - _Requirements: 2.1, 2.6, 2.7, 16.2, 17.1, 17.14_
-  - [ ] 31.2 Create `src/ui/plantPanel.ts`
+  - [x] 31.2 Create `src/ui/plantPanel.ts`
     - Renders one row per `plantIndicatorStates` entry and the Hazard_Banner text, wired to `plantMapping.ts`
     - _Requirements: 5.1, 5.5, 5.6, 5.7, 5.9_
-  - [ ] 31.3 Create `src/ui/diagnosticStrip.ts`
+  - [x] 31.3 Create `src/ui/diagnosticStrip.ts`
     - Blame_Readout, Proof_Delta_Banner (hidden while `FAULTY`), Fuzz_Telemetry_Readout, wired to `session.ts` selectors and `proofDelta.ts`
     - _Requirements: 12.4, 12.7, 13.7_
-  - [ ] 31.4 Write jsdom unit tests across `tests/ui/bezel.test.ts`, `tests/ui/plantPanel.test.ts`, and `tests/ui/diagnosticStrip.test.ts`
+  - [x] 31.4 Write jsdom unit tests across `tests/ui/bezel.test.ts`, `tests/ui/plantPanel.test.ts`, and `tests/ui/diagnosticStrip.test.ts`
     - Preset list order/labels; Fix_Toggle label swap; hazard/fix metadata text; Export_Buttons labels and disabled state; Mute_Toggle text and `aria-pressed`, disabled with "Audio unavailable" title when unsupported; `AudioContext` created/resumed inside the Mute_Toggle click handler; Digest_Badge tooltip and accessible name; Blame_Readout red border while violating; Proof_Delta_Banner visibility while `FAULTY`; download via Blob object URL
     - _Requirements: 2.1, 2.6, 2.7, 3.2, 12.4, 12.7, 13.7, 16.2, 16.3, 16.11, 17.1, 17.14_
 
-- [ ] 32. keyboard.ts
-  - [ ] 32.1 Create `src/ui/keyboard.ts` with `isTextEntryFocused` and `wireArrowKeys`
+- [x] 32. keyboard.ts
+  - [x] 32.1 Create `src/ui/keyboard.ts` with `isTextEntryFocused` and `wireArrowKeys`
     - _Requirements: 10.12, 10.13, 10.14_
-  - [ ] 32.2 Write unit tests in `tests/ui/keyboard.test.ts`
+  - [x] 32.2 Write unit tests in `tests/ui/keyboard.test.ts`
     - Right/Left Arrow dispatch Step Forward/Step Back and suppress the browser default; arrow keys are left to the focused element while focus is in a select, text input, or textarea
     - _Requirements: 10.12, 10.13, 10.14_
 
-- [ ] 33. src/style.css
-  - [ ] 33.1 Implement the instrument shell layout in `src/style.css`
+- [x] 33. src/style.css
+  - [x] 33.1 Implement the instrument shell layout in `src/style.css`
     - Five regions, no page-level scrollbar at or above the Reference_Viewport, vertical page scroll below it, Ladder_Panel internal vertical scroll, and the palette hex values matching `src/ui/palette.ts`
     - _Requirements: 1.3, 1.4, 1.5, 6.11_
-  - [ ] 33.2 Write a unit test in `tests/ui/styleGuard.test.ts`
+  - [x] 33.2 Write a unit test in `tests/ui/styleGuard.test.ts`
     - Scans `src/style.css` for the declared palette hex values and the viewport breakpoint
     - _Requirements: 1.5_
 
-- [ ] 34. app.ts — mountInstrument wiring
-  - [ ] 34.1 Create `src/ui/app.ts` with `mountInstrument(root: HTMLElement): void`
+- [x] 34. app.ts — mountInstrument wiring
+  - [x] 34.1 Create `src/ui/app.ts` with `mountInstrument(root: HTMLElement): void`
     - Constructs `SessionController`, `TimelineController`, `FuzzClient`, `AudioEngine`; subscribes each panel; issues a `REPLACE` Timeline command on every `SessionState.activeTimeline` identity change; wraps each panel's mount call so a canvas failure in one panel does not stop the others; calls `FuzzClient.cancel()` from the same command path as `SELECT_PRESET`/`TOGGLE_FIX`; disables the Fuzz_Button and shows "Fuzzing unavailable: module Web Workers are not supported" when `FuzzClient.supported` is `false`
     - _Requirements: 1.1, 14.6, 14.9_
-  - [ ] 34.2 Write jsdom unit tests in `tests/ui/app.test.ts`
+  - [x] 34.2 Write jsdom unit tests in `tests/ui/app.test.ts`
     - Mounting populates all five regions; a missing 2D context in one panel leaves the other regions operational; the Cycle_Scrubber and CRT_Renderer keep processing while `Fuzz_Telemetry.status === 'RUNNING'`; a CRT_Panel click sets the Selected_Cycle via `scrubColumnFromX`; the Cycle_Scrubber shows "T = t / N"
     - _Requirements: 1.1, 9.2, 10.1, 14.12_
 
-- [ ] 35. main.ts — bootstrap
-  - [ ] 35.1 Rewrite `src/main.ts` to look up `#app`, throw naming `#app` when missing, and call `mountInstrument`
+- [x] 35. main.ts — bootstrap
+  - [x] 35.1 Rewrite `src/main.ts` to look up `#app`, throw naming `#app` when missing, and call `mountInstrument`
     - _Requirements: 1.8_
-  - [ ] 35.2 Write a unit test in `tests/ui/main.test.ts`
+  - [x] 35.2 Write a unit test in `tests/ui/main.test.ts`
     - A missing `#app` throws an `Error` whose message names `#app`; a present `#app` mounts without throwing
     - _Requirements: 1.8_
 
-- [ ] 36. Checkpoint - Ensure all tests pass
+- [x] 36. Checkpoint - Ensure all tests pass
   - Ensure all tests pass, ask the user if questions arise.
 
-- [ ] 37. Static purity and determinism guard for the new UI code
-  - [ ] 37.1 Create `tests/ui/purity.test.ts` extending the `tests/purity.test.ts` lexing technique
+- [x] 37. Static purity and determinism guard for the new UI code
+  - [x] 37.1 Create `tests/ui/purity.test.ts` extending the `tests/purity.test.ts` lexing technique
     - No DOM identifiers in `session.ts`, `timeline.ts`, `ladderLayout.ts`, `plainEnglish.ts`, `plantMapping.ts`, `receiptFormatter.ts`, `audioCue.ts`, `proofDelta.ts`, `src/crt/waveformLayout.ts` (Requirement 18.3); the Engine_API is imported only via `src/plc/index.ts`, `src/verifier/index.ts`, `src/presets/index.ts` across `src/main.ts`, `src/ui/`, `src/crt/`, `src/workers/` (Requirement 18.2); `fuzzProgram` is imported only inside `src/workers/fuzzWorker.ts` or test files (Requirements 14.2, 14.11); no `Math.random`/`Date.now` (Requirement 18.4); no `fetch`/`XMLHttpRequest`/`WebSocket`/`EventSource`/`sendBeacon` (Requirement 18.5); no `any`/`as any`/`@ts-ignore`/`@ts-nocheck` (Requirement 18.6); `src/ui/session.ts` imports no `../plc/scan` (Requirement 11.9)
     - _Requirements: 11.9, 14.2, 14.11, 18.2, 18.3, 18.4, 18.5, 18.6, 19.10_
-  - [ ] 37.2 Write a unit test in `tests/ui/packageConfig.test.ts` asserting `package.json` `dependencies` contains only `fast-check`
+  - [x] 37.2 Write a unit test in `tests/ui/packageConfig.test.ts` asserting `package.json` `dependencies` contains only `fast-check`
     - _Requirements: 1.6_
 
-- [ ] 38. End-to-end per-preset Session_Controller regression tests
-  - [ ] 38.1 Write, in `tests/ui/presetRegression.test.ts`, one end-to-end test per Preset
+- [x] 38. End-to-end per-preset Session_Controller regression tests
+  - [x] 38.1 Write, in `tests/ui/presetRegression.test.ts`, one end-to-end test per Preset
     - Run `RUN_VERIFY` on `FAULTY`, apply `TOGGLE_FIX`, and assert a faulty Verdict of `VIOLATION`, a fixed Verdict other than `VIOLATION`, and a replay that holds in all cycles
     - _Requirements: 19.8_
 
-- [ ] 39. Build and bundling regression test
-  - [ ] 39.1 Write a test in `tests/build.test.ts` that runs the project build and asserts the Fuzz_Worker is emitted as a separate chunk file referencing the worker entry
+- [x] 39. Build and bundling regression test
+  - [x] 39.1 Write a test in `tests/build.test.ts` that runs the project build and asserts the Fuzz_Worker is emitted as a separate chunk file referencing the worker entry
     - _Requirements: 19.13_
 
-- [ ] 40. Final checkpoint - Ensure all tests pass
+- [x] 40. Final checkpoint - Ensure all tests pass
   - Run `vitest run` and confirm the existing 173 tests plus every new test pass, with the new `unit` project-group tests adding under 5 seconds; run `tsc --noEmit` with zero errors; run `vite build` and confirm it completes without error; confirm `tests/purity.test.ts` still passes unmodified. Ask the user if questions arise.
   - _Requirements: 18.8, 19.11, 19.12, 19.13, 19.14_
+
+- [x] 41. Polish: default to `thermal-interlock-race` and auto-verify on load
+  - Make `thermal-interlock-race` the default preset (FAULTY variant) at startup, and run BFS Verify automatically in `mountInstrument` (after the panels are built) so the CRT waveforms, energized ladder rails, blamed rung R5 and the DANGER banner show without a click. Do not change `createInitialSessionState(registry)` semantics for other callers unless needed; prefer an explicit default preset id option (e.g. `DEFAULT_PRESET_ID`) plus a startup `SELECT_PRESET` and `RUN_VERIFY` dispatch in `app.ts`. Select the violating cycle (last cycle of the counterexample) after auto-verify so DANGER is visible immediately (decide and document: selected cycle = violating cycle). Update only the UI tests whose initial-state assertions change (`tests/ui/app.test.ts`, `tests/ui/session.test.ts` fixed-startup test if the initial state changes).
+  - _Requirements: 1.2, 4.1, 5.5, 9.9_
+
+- [x] 42. Polish: fix plant banner and diagnostic strip clipping at 1280x720
+  - In `src/ui/plantPanel.ts` / `src/style.css`, let the DANGER banner heading and detail text wrap (no `nowrap`/ellipsis, `overflow-wrap`, `min-width: 0`, flexible row height) so it never clips mid-sentence. In `src/ui/diagnosticStrip.ts` / `src/style.css`, fix container height/overflow so every Causal Blame bullet is fully visible: panels scroll internally (`overflow-y: auto`, `min-height: 0`) and the strip's grid row gets enough height; at 1280x720 no bullet is cut at the strip edge. Keep `tests/ui/styleGuard.test.ts` guards passing (palette-only hex colors, no external URLs, scanline alpha <= 0.15, no unconditional overflow:hidden on html/body); add a style guard assertion for the new rules if sensible.
+  - _Requirements: 1.3, 1.4, 5.5, 12.1_
+
+- [x] 43. Polish: ladder boxes render full labels without ellipsis
+  - In `src/ui/ladderLayout.ts` / `src/ui/ladderRenderer.ts`, size box widths from the label text (e.g. `TON Purge_Timer`, `ACC n PRE m`) or wrap/shrink-to-fit so no label is truncated with an ellipsis. Preserve layout invariants (ordering, completeness, non-overlap, determinism) and the SymbolBox/TooltipSymbolBox compatibility; keep the layout pure (no canvas measureText in `ladderLayout.ts`; use a deterministic character-width estimate). Update ladder layout/renderer tests only where geometry assertions change, and add a test that the longest preset labels (`TON Purge_Timer`) fit within their box widths.
+  - _Requirements: 6.5, 6.8, 7.7_
+
+- [x] 44. Polish: per-preset verdict regression and receipt field-name guard
+  - Investigation result: all three presets already yield VIOLATION in faulty mode and SAFE in fixed mode; `dual-coil-conveyor-hazard` FAULTY is a legitimate 1-cycle counterexample (Jog_PB=1 with Guard_Closed=0 energizes the jog rung R5), so the receipt shows `exploredStates` 1 and `depthReached` 1 (BFS finds the violation on its first expansion). Add `tests/ui/presetVerdicts.test.ts` asserting, for each preset through `SessionController`: faulty RUN_VERIFY gives VIOLATION with counterexample length >= 1 and non-empty trace; toggling the fix gives a SAFE (or BOUNDED_SAFE) fixed result with `fixHolds` true. Also add a guard that the exported receipt and `VerificationReceipt` keep the field names `exploredStates`, `depthReached`, `maxDepth`, `boundHit`, `truncated` (do not rename any receipt fields).
+  - _Requirements: 4.1, 13.1, 17.4_
+
+- [x] 45. Polish checkpoint - run `npm test && npm run build`
+  - Run `npm test && npm run build`; everything must pass.
 
 ## Notes
 
@@ -526,7 +545,11 @@ step is followed immediately by the property and unit tests that lock it in.
     { "id": 76, "tasks": ["35.2"] },
     { "id": 77, "tasks": ["36"] },
     { "id": 78, "tasks": ["37.1", "37.2", "38.1", "39.1"] },
-    { "id": 79, "tasks": ["40"] }
+    { "id": 79, "tasks": ["40"] },
+    { "id": 80, "tasks": ["41"] },
+    { "id": 81, "tasks": ["42", "43"] },
+    { "id": 82, "tasks": ["44"] },
+    { "id": 83, "tasks": ["45"] }
   ]
 }
 ```

@@ -8,8 +8,10 @@ import type {
   SeriesPath,
   TagRef,
 } from '../../src/plc/index';
+import type { InputVector, RungTraceEntry } from '../../src/plc/index';
+import { createInitialState, stepScanCycle } from '../../src/plc/index';
 import { PRESET_REGISTRY } from '../../src/presets/index';
-import { formatTagRef } from '../../src/verifier/index';
+import { formatTagRef, replayTrace } from '../../src/verifier/index';
 import { describeContact, describeOutput } from '../../src/ui/plainEnglish';
 import {
   plantMappingFor,
@@ -17,14 +19,25 @@ import {
   type PlantMapping,
 } from '../../src/ui/plantMapping';
 import {
+  BOX_TEXT_PAD,
+  LADDER_FONTS,
+  LADDER_METRICS,
+  RUNG_LABEL_PAD,
   computeLadderLayout,
+  contactSubLabel,
+  estimateTextWidth,
+  fitSubLabel,
   mnemonicFor,
+  outputSubLabel,
+  outputTitle,
   timerBoxText,
+  titleFontPx,
+  wrapText,
   type LadderLayout,
   type RungGeometry,
   type SymbolBox,
 } from '../../src/ui/ladderLayout';
-import { validProgramArbitrary } from '../arbitraries';
+import { inputSequenceArbitrary, validProgramArbitrary } from '../arbitraries';
 
 // ---------------------------------------------------------------------------
 // Shared helpers (tasks 17.2-17.7 append their properties below)
@@ -563,5 +576,287 @@ describe('computeLadderLayout completeness and non-overlap', () => {
     const layout = computeLadderLayout(empty);
     expect(layout.rungs).toHaveLength(0);
     checkCompletenessAndNonOverlap(empty, layout);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Property 33: Contact order matches the engine's trace order
+// ---------------------------------------------------------------------------
+
+/**
+ * Asserts that, for one Rung, the layout's Contact boxes line up one-to-one with the engine's
+ * real `RungTraceEntry.contacts[]`: same count, listed in the same order, and each box's
+ * `contactIndex`, mnemonic, and tag label agree with the trace entry at that position.
+ */
+function checkContactOrder(geometry: RungGeometry, entry: RungTraceEntry): void {
+  expect(geometry.index).toBe(entry.index);
+  expect(geometry.id).toBe(entry.id);
+
+  // Boxes in the order the layout lists them (not re-sorted by contactIndex).
+  const contactBoxes = geometry.symbolBoxes.filter((b) => b.kind === 'contact');
+  expect(contactBoxes).toHaveLength(entry.contacts.length);
+  contactBoxes.forEach((box, position) => {
+    const trace = need(entry.contacts[position], `trace contact ${position}`);
+    expect(box.rungIndex).toBe(entry.index);
+    expect(box.contactIndex).toBe(position);
+    expect(box.mnemonic).toBe(trace.kind === 'XIC' ? '][' : ']/[');
+    expect(box.tagLabel).toBe(formatTagRef(trace.ref));
+  });
+}
+
+function checkLayoutAgainstSnapshots(
+  program: Program,
+  inputs: readonly InputVector[],
+): void {
+  const layout = computeLadderLayout(program);
+
+  // Real telemetry path 1: replayTrace.
+  const replayed = replayTrace(program, inputs);
+  expect(replayed).toHaveLength(inputs.length);
+
+  // Real telemetry path 2: stepScanCycle driven directly; must yield the same snapshots.
+  let state = createInitialState(program);
+  inputs.forEach((input, cycle) => {
+    const result = stepScanCycle(program, state, input);
+    state = result.nextState;
+    const replayedSnapshot = need(replayed[cycle], `replayed step ${cycle}`).snapshot;
+    expect(result.snapshot).toEqual(replayedSnapshot);
+
+    expect(result.snapshot.rungs).toHaveLength(layout.rungs.length);
+    result.snapshot.rungs.forEach((entry, rungIndex) => {
+      checkContactOrder(need(layout.rungs[rungIndex], `layout rung ${rungIndex}`), entry);
+    });
+  });
+}
+
+describe('computeLadderLayout contact order against engine traces', () => {
+  // Feature: instrument-ui, Property 33: Contact order matches the engine's trace order
+  it('Property 33: contact boxes follow the contacts[] order of real RungTraceEntry values (generated Programs)', () => {
+    // **Validates: Requirements 6.9**
+    fc.assert(
+      fc.property(
+        programArb.chain((program) =>
+          inputSequenceArbitrary(program, 1, 4).map((inputs) => ({ program, inputs })),
+        ),
+        ({ program, inputs }) => {
+          checkLayoutAgainstSnapshots(program, inputs);
+        },
+      ),
+      { seed: SEED, numRuns: NUM_RUNS },
+    );
+  });
+
+  it('Property 33: contact boxes follow the contacts[] order of real RungTraceEntry values (the three Presets)', () => {
+    // **Validates: Requirements 6.9**
+    const presetPrograms = PRESET_REGISTRY.flatMap((preset) => [preset.faulty, preset.fixed]);
+    expect(PRESET_REGISTRY).toHaveLength(3);
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...presetPrograms).chain((program) =>
+          inputSequenceArbitrary(program, 1, 6).map((inputs) => ({ program, inputs })),
+        ),
+        ({ program, inputs }) => {
+          checkLayoutAgainstSnapshots(program, inputs);
+        },
+      ),
+      { seed: SEED, numRuns: NUM_RUNS },
+    );
+  });
+
+  it('matches the trace for every Preset under all-low and all-high input sequences', () => {
+    for (const preset of PRESET_REGISTRY) {
+      for (const program of [preset.faulty, preset.fixed]) {
+        const low: InputVector = Object.fromEntries(program.inputs.map((n) => [n, 0 as const]));
+        const high: InputVector = Object.fromEntries(program.inputs.map((n) => [n, 1 as const]));
+        checkLayoutAgainstSnapshots(program, [low, high, high, low]);
+      }
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Property 34: Pure layout determinism (Ladder_Layout half)
+// ---------------------------------------------------------------------------
+
+describe('computeLadderLayout determinism', () => {
+  // Feature: instrument-ui, Property 34: Pure layout determinism (Ladder_Layout half)
+  it('Property 34: two calls with the same Program (and a structural clone) give deep-equal layouts', () => {
+    // **Validates: Requirements 6.10**
+    fc.assert(
+      fc.property(programArb, (program) => {
+        const before = JSON.stringify(program);
+        const first = computeLadderLayout(program);
+        const second = computeLadderLayout(program);
+        const fromClone = computeLadderLayout(structuredClone(program));
+
+        expect(second).toEqual(first);
+        expect(fromClone).toEqual(first);
+        expect(JSON.stringify(second)).toBe(JSON.stringify(first));
+        // Pure: the input Program is not mutated.
+        expect(JSON.stringify(program)).toBe(before);
+      }),
+      { seed: SEED, numRuns: NUM_RUNS },
+    );
+  });
+
+  it('is deterministic for the three real Presets (faulty and fixed)', () => {
+    for (const preset of PRESET_REGISTRY) {
+      for (const program of [preset.faulty, preset.fixed]) {
+        expect(computeLadderLayout(program)).toEqual(computeLadderLayout(program));
+      }
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 43: box labels fit their boxes (no truncation)
+// ---------------------------------------------------------------------------
+
+/** Every label line a box draws, with the font it is drawn at, resolved from the Program. */
+function boxLabelLines(
+  program: Program,
+  box: SymbolBox,
+  mapping: PlantMapping,
+): { title: string; detail: string; sub: string } {
+  const rung = need(program.rungs[box.rungIndex], `rung ${box.rungIndex}`);
+  if (box.kind === 'contact') {
+    const contact = need(
+      flattenContacts(rung.network.path)[need(box.contactIndex, 'contactIndex')],
+      'contact',
+    );
+    return {
+      title: box.mnemonic,
+      detail: box.tagLabel,
+      sub: contactSubLabel(contact, mapping),
+    };
+  }
+  const output = need(rung.outputs[need(box.outputIndex, 'outputIndex')], 'output');
+  const sub = outputSubLabel(output, mapping);
+  if (output.op === 'TON') {
+    const preset = program.timers.find((t) => t.name === output.timer)?.preset ?? 0;
+    const text = timerBoxText(output.timer, preset, preset);
+    return { title: outputTitle(box.mnemonic, text.name), detail: text.counts, sub };
+  }
+  return { title: box.mnemonic, detail: box.tagLabel, sub };
+}
+
+function expectLabelsFit(program: Program, layout: LadderLayout, mapping: PlantMapping): void {
+  for (const geometry of layout.rungs) {
+    // Rung header text sits left of the left rail.
+    const headerRoom = layout.leftRailX - 2 * RUNG_LABEL_PAD;
+    expect(estimateTextWidth(`R${geometry.index}`, LADDER_FONTS.railIndex)).toBeLessThanOrEqual(
+      headerRoom,
+    );
+    expect(estimateTextWidth(geometry.id, LADDER_FONTS.railId)).toBeLessThanOrEqual(headerRoom);
+
+    for (const box of geometry.symbolBoxes) {
+      const inner = box.width - 2 * BOX_TEXT_PAD;
+      const { title, detail, sub } = boxLabelLines(program, box, mapping);
+      expect(estimateTextWidth(title, titleFontPx(title))).toBeLessThanOrEqual(inner);
+      expect(estimateTextWidth(detail, LADDER_FONTS.detail)).toBeLessThanOrEqual(inner);
+      // The plain-English sub-label wraps to at most two lines at the nominal size, each fitting.
+      const fit = fitSubLabel(sub, inner);
+      expect(fit.fontPx).toBe(LADDER_FONTS.sub);
+      expect(fit.lines.length).toBeLessThanOrEqual(2);
+      for (const line of fit.lines) {
+        expect(estimateTextWidth(line, fit.fontPx)).toBeLessThanOrEqual(inner);
+      }
+      expect(fit.lines.join(' ')).toBe(sub);
+    }
+  }
+}
+
+describe('computeLadderLayout label fit', () => {
+  it('sizes every box of the three Presets (faulty and fixed) to its longest label line', () => {
+    for (const preset of PRESET_REGISTRY) {
+      const mapping = plantMappingFor(preset.meta.id);
+      for (const program of [preset.faulty, preset.fixed]) {
+        for (const m of [[], mapping]) {
+          expectLabelsFit(program, computeLadderLayout(program, m), m);
+        }
+      }
+    }
+  });
+
+  it('fits `TON <timer>` for every timer of every Preset in its output box', () => {
+    let tonBoxes = 0;
+    for (const preset of PRESET_REGISTRY) {
+      for (const program of [preset.faulty, preset.fixed]) {
+        const layout = computeLadderLayout(program);
+        for (const box of layout.rungs.flatMap((r) => r.symbolBoxes)) {
+          if (box.mnemonic !== 'TON') continue;
+          tonBoxes += 1;
+          const title = `TON ${box.tagLabel}`;
+          expect(box.width - 2 * BOX_TEXT_PAD).toBeGreaterThanOrEqual(
+            estimateTextWidth(title, titleFontPx(title)),
+          );
+        }
+      }
+    }
+    expect(tonBoxes).toBeGreaterThan(0);
+  });
+
+  it('widens boxes and rails for long names, keeping rails connected and the layout sized to them', () => {
+    const longName = 'Extremely_Long_Tag_Name_For_Layout_Test';
+    const program: Program = {
+      inputs: [longName],
+      bits: ['Out'],
+      timers: [{ name: 'Very_Long_Timer_Name_Here', preset: 12345 }],
+      rungs: [
+        {
+          id: 'a_rung_id_that_is_quite_long',
+          network: {
+            path: {
+              elements: [
+                { type: 'contact', contact: { kind: 'XIC', ref: { sort: 'tag', name: longName } } },
+              ],
+            },
+          },
+          outputs: [{ op: 'TON', timer: 'Very_Long_Timer_Name_Here' }, { op: 'OTE', target: 'Out' }],
+        },
+      ],
+    };
+    const layout = computeLadderLayout(program);
+    expectLabelsFit(program, layout, []);
+    const box = need(layout.rungs[0]?.symbolBoxes.find((b) => b.kind === 'contact'), 'contact');
+    expect(box.width).toBeGreaterThan(LADDER_METRICS.contactBoxWidth);
+    expect(layout.leftRailX).toBeGreaterThan(LADDER_METRICS.labelWidth);
+    expect(layout.width).toBe(layout.rightRailX + LADDER_METRICS.rightMargin);
+    for (const wire of need(layout.rungs[0], 'rung').wires) {
+      expect(Math.min(wire.x1, wire.x2)).toBeGreaterThanOrEqual(layout.leftRailX);
+      expect(Math.max(wire.x1, wire.x2)).toBeLessThanOrEqual(layout.rightRailX);
+    }
+    // Series wiring: the contact's output wire ends where the output bus begins.
+    const outputs = need(layout.rungs[0], 'rung').symbolBoxes.filter((b) => b.kind === 'output');
+    expect(outputs.length).toBe(2);
+    for (const o of outputs) {
+      expect(o.x + o.width).toBeLessThanOrEqual(layout.rightRailX);
+    }
+  });
+
+  it('Property: every generated Program lays out with all labels fitting', () => {
+    fc.assert(
+      fc.property(programArb, (program) => {
+        expectLabelsFit(program, computeLadderLayout(program), []);
+      }),
+      { seed: SEED, numRuns: NUM_RUNS },
+    );
+  });
+
+  it('wrapText never produces a line wider than the limit and preserves the words', () => {
+    fc.assert(
+      fc.property(
+        fc.stringMatching(/^[A-Za-z_]{1,12}( [A-Za-z_]{1,12}){0,5}$/),
+        fc.integer({ min: 8, max: 120 }),
+        (text, maxWidth) => {
+          const lines = wrapText(text, 9, maxWidth);
+          for (const line of lines) {
+            expect(estimateTextWidth(line, 9)).toBeLessThanOrEqual(Math.max(maxWidth, 6));
+          }
+          expect(lines.join('').replace(/ /g, '')).toBe(text.replace(/ /g, ''));
+        },
+      ),
+      { seed: SEED, numRuns: NUM_RUNS },
+    );
   });
 });

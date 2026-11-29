@@ -1,0 +1,957 @@
+/*
+ * RungScope instrument shell (instrument-ui task 33.1; Requirements 1.3, 1.4, 1.5, 6.11).
+ *
+ * A 1970s industrial bench instrument: gunmetal bezel, recessed P31 phosphor CRT glass, amber and
+ * red hazard lamps. Five regions in one CSS grid:
+ *
+ *     +--------------------------------------------+
+ *     | .rs-bezel   preset / verify / fuzz / export |
+ *     +--------------------------------------------+
+ *     | .rs-plant   equipment lamps + hazard banner |
+ *     +----------------------+---------------------+
+ *     | .rs-ladder           | .rs-crt             |
+ *     |   ladder canvas      |   CRT + scrubber    |
+ *     +----------------------+---------------------+
+ *     | .rs-diag    blame / proof delta / fuzz      |
+ *     +--------------------------------------------+
+ *
+ * The palette hex values below are the same literals as `src/ui/palette.ts` (PALETTE). Change
+ * them in both places. Everything is local: system font stack only, no remote resources of any kind.
+ *
+ * Naming: BEM-like `rs-<region>__<element>--<modifier>`. Elements are also styled by tag inside
+ * their region (button, select, input[type=range]) so the shell still looks right if a panel
+ * module picks a slightly different element class.
+ */
+
+:root {
+  /* PALETTE.bezelDark */
+  --rs-bezel-dark: #14171a;
+  /* PALETTE.bezelLight */
+  --rs-bezel-light: #1c2126;
+  /* PALETTE.crtGlass */
+  --rs-crt-glass: #06110a;
+  /* PALETTE.phosphor */
+  --rs-phosphor: #39ff14;
+  /* PALETTE.dimPhosphor */
+  --rs-dim-phosphor: #1f8f3a;
+  /* PALETTE.warning */
+  --rs-warning: #ffb000;
+  /* PALETTE.fault */
+  --rs-fault: #ff3b30;
+
+  /* Shading helpers derived from the palette (no extra hues). */
+  --rs-edge-hi: rgba(255, 255, 255, 0.07);
+  --rs-edge-lo: rgba(0, 0, 0, 0.7);
+  --rs-glow: 0 0 6px rgba(57, 255, 20, 0.55);
+
+  --rs-font: ui-monospace, 'SFMono-Regular', 'Cascadia Mono', 'DejaVu Sans Mono', Menlo, Consolas,
+    'Liberation Mono', 'Courier New', monospace;
+
+  --rs-gap: 8px;
+  --rs-bezel-height: 44px;
+  /* Minimum heights; the plant and diagnostic rows grow with their content (see #app). */
+  --rs-plant-height: 76px;
+  --rs-diag-height: 148px;
+  /* Ceiling for the diagnostic row: panels scroll internally beyond it. */
+  --rs-diag-max-height: 30vh;
+  /* Floor for the ladder + CRT row so the canvases never collapse. */
+  --rs-main-min-height: 240px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--rs-bezel-dark);
+  color: var(--rs-phosphor);
+  font-family: var(--rs-font);
+  font-size: 13px;
+  line-height: 1.35;
+  -webkit-font-smoothing: antialiased;
+}
+
+/*
+ * Reference_Viewport (1280 x 720): at or above it the page never scrolls (Req 1.3); below it the
+ * page scrolls vertically instead of clipping a region (Req 1.4).
+ */
+@media (min-width: 1280px) and (min-height: 720px) {
+  html,
+  body {
+    height: 100%;
+    overflow: hidden;
+  }
+}
+
+@media (max-width: 1279px), (max-height: 719px) {
+  html,
+  body {
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Shell grid                                                          */
+/* ------------------------------------------------------------------ */
+
+#app {
+  display: grid;
+  width: 100%;
+  height: 100vh;
+  min-height: 720px;
+  padding: var(--rs-gap);
+  gap: var(--rs-gap);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  /*
+   * Row budget at 1280 x 720 (content box 720 - 2*8 padding - 3*8 gaps = 680px):
+   *   bezel (auto, wraps to two rows) ~78 | plant (auto, floor 76, wraps banner text) ~76-90
+   *   diag (fit-content, floor 148, ceiling 30vh = 216) | main (1fr, floor 240) = the rest, >= ~296.
+   * The plant and diag rows follow their content so no text is cut; the main row absorbs the slack.
+   */
+  grid-template-rows:
+    auto auto minmax(var(--rs-main-min-height), 1fr)
+    fit-content(var(--rs-diag-max-height));
+  grid-template-areas:
+    'bezel  bezel'
+    'plant  plant'
+    'ladder crt'
+    'diag   diag';
+  /* Brushed gunmetal: fine horizontal grain over the dark bezel tone. */
+  background-color: var(--rs-bezel-dark);
+  background-image: repeating-linear-gradient(
+    0deg,
+    rgba(255, 255, 255, 0.025) 0,
+    rgba(255, 255, 255, 0.025) 1px,
+    rgba(0, 0, 0, 0) 1px,
+    rgba(0, 0, 0, 0) 3px
+  );
+}
+
+/* An optional wrapper element created by the app must not take part in layout. */
+.rs-instrument {
+  display: contents;
+}
+
+.rs-bezel {
+  grid-area: bezel;
+}
+.rs-plant {
+  grid-area: plant;
+}
+.rs-ladder {
+  grid-area: ladder;
+}
+.rs-crt {
+  grid-area: crt;
+}
+.rs-diag {
+  grid-area: diag;
+}
+
+/* Shared panel chrome: raised gunmetal plate with a bevel. */
+.rs-bezel,
+.rs-plant,
+.rs-ladder,
+.rs-crt,
+.rs-diag {
+  min-width: 0;
+  min-height: 0;
+  background-color: var(--rs-bezel-light);
+  border: 1px solid var(--rs-edge-lo);
+  border-radius: 3px;
+  box-shadow:
+    inset 0 1px 0 var(--rs-edge-hi),
+    inset 0 -1px 0 var(--rs-edge-lo),
+    0 1px 2px var(--rs-edge-lo);
+}
+
+/* Row floors: grid items may not shrink below these (the shared chrome above sets min-height: 0). */
+.rs-plant {
+  min-height: var(--rs-plant-height);
+}
+.rs-diag {
+  min-height: var(--rs-diag-height);
+}
+
+/* Below the Reference_Viewport width: single column; the page scrolls vertically. */
+@media (max-width: 1279px) {
+  #app {
+    height: auto;
+    min-height: 100vh;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(280px, 60vh) minmax(320px, 60vh) auto;
+    grid-template-areas:
+      'bezel'
+      'plant'
+      'ladder'
+      'crt'
+      'diag';
+  }
+  .rs-bezel {
+    height: auto;
+    min-height: var(--rs-bezel-height);
+  }
+  .rs-plant {
+    height: auto;
+    min-height: var(--rs-plant-height);
+  }
+}
+
+/* Wide but short: keep the two-column layout, let the page grow past 720px. */
+@media (min-width: 1280px) and (max-height: 719px) {
+  #app {
+    height: auto;
+    min-height: 720px;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Shared controls (bezel, scrubber, diagnostic strip)                 */
+/* ------------------------------------------------------------------ */
+
+.rs-bezel button,
+.rs-crt button,
+.rs-diag button,
+.rs-bezel select,
+.rs-bezel__button,
+.rs-bezel__select,
+.rs-scrubber__button {
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--rs-phosphor);
+  background-color: var(--rs-bezel-dark);
+  background-image: linear-gradient(180deg, var(--rs-bezel-light), var(--rs-bezel-dark));
+  border: 1px solid var(--rs-dim-phosphor);
+  border-radius: 2px;
+  padding: 4px 8px;
+  min-height: 28px;
+  cursor: pointer;
+  box-shadow:
+    inset 0 1px 0 var(--rs-edge-hi),
+    0 1px 0 var(--rs-edge-lo);
+}
+
+.rs-bezel button:hover:not(:disabled),
+.rs-crt button:hover:not(:disabled),
+.rs-diag button:hover:not(:disabled),
+.rs-bezel select:hover:not(:disabled) {
+  border-color: var(--rs-phosphor);
+  box-shadow: var(--rs-glow);
+}
+
+.rs-bezel button:active:not(:disabled),
+.rs-crt button:active:not(:disabled) {
+  background-image: none;
+  background-color: var(--rs-crt-glass);
+  box-shadow: inset 0 1px 3px var(--rs-edge-lo);
+}
+
+/* Latched toggles: Mute_Toggle, Fix_Toggle, Play. */
+.rs-bezel button[aria-pressed='true'],
+.rs-crt button[aria-pressed='true'] {
+  color: var(--rs-crt-glass);
+  background-image: none;
+  background-color: var(--rs-phosphor);
+  border-color: var(--rs-phosphor);
+  box-shadow: var(--rs-glow);
+}
+
+.rs-bezel button:disabled,
+.rs-crt button:disabled,
+.rs-diag button:disabled,
+.rs-bezel select:disabled {
+  color: var(--rs-dim-phosphor);
+  border-color: var(--rs-bezel-light);
+  opacity: 0.55;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+/* Hazard-coded actions (amber for Fuzz, red for a failed fix toggle state). */
+.rs-bezel .rs-bezel__button--fuzz {
+  color: var(--rs-warning);
+  border-color: var(--rs-warning);
+}
+.rs-bezel .rs-bezel__button--danger {
+  color: var(--rs-fault);
+  border-color: var(--rs-fault);
+}
+
+.rs-bezel select option {
+  background-color: var(--rs-bezel-dark);
+  color: var(--rs-phosphor);
+}
+
+:is(.rs-bezel, .rs-plant, .rs-ladder, .rs-crt, .rs-diag) :is(button, select, input, canvas, [tabindex]):focus-visible {
+  outline: 2px solid var(--rs-warning);
+  outline-offset: 2px;
+}
+
+/* ------------------------------------------------------------------ */
+/* Bezel_Bar                                                           */
+/* ------------------------------------------------------------------ */
+
+.rs-bezel {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 6px 12px;
+  background-image: linear-gradient(180deg, var(--rs-bezel-light), var(--rs-bezel-dark));
+}
+
+.rs-bezel__title,
+.rs-bezel__brand {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--rs-phosphor);
+  text-shadow: var(--rs-glow);
+  white-space: nowrap;
+}
+
+.rs-bezel__group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rs-bezel__label {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--rs-dim-phosphor);
+}
+
+.rs-bezel__select {
+  max-width: 280px;
+  min-width: 0;
+  text-transform: none;
+}
+
+/*
+ * Row layout at 1280px: row 1 is preset | actions | status (status pushed right); row 2 is the
+ * export buttons followed by the hazard text, which takes the remaining width.
+ */
+.rs-bezel__group--preset {
+  order: 1;
+}
+.rs-bezel__group--actions {
+  order: 2;
+}
+.rs-bezel__group--status {
+  order: 3;
+  margin-left: auto;
+}
+.rs-bezel__group--export {
+  order: 4;
+}
+
+/* Preset hazard text, plus the fix text while FIXED (separated by a newline, pre-line inline). */
+.rs-bezel__hazard {
+  order: 5;
+  flex: 1 1 320px;
+  min-width: 0;
+  max-height: 2.7em;
+  margin: 0;
+  overflow: hidden;
+  font-size: 11px;
+  color: var(--rs-warning);
+}
+.rs-bezel__hazard[data-variant='FIXED'] {
+  color: var(--rs-phosphor);
+}
+
+.rs-bezel__spacer {
+  flex: 1 1 auto;
+}
+
+/* Digest_Badge: stamped serial plate. */
+.rs-bezel__badge,
+.rs-bezel__digest {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--rs-phosphor);
+  background-color: var(--rs-crt-glass);
+  border: 1px solid var(--rs-dim-phosphor);
+  border-radius: 2px;
+  box-shadow: inset 0 1px 3px var(--rs-edge-lo);
+  white-space: nowrap;
+}
+
+.rs-bezel__digest[data-variant='FAULTY'] {
+  color: var(--rs-warning);
+  border-color: var(--rs-warning);
+}
+.rs-bezel__digest[data-variant='FIXED'] {
+  color: var(--rs-phosphor);
+  border-color: var(--rs-phosphor);
+}
+
+/* ------------------------------------------------------------------ */
+/* Plant_Panel: title | Hazard_Banner | equipment indicator rows       */
+/* DOM contract: see the header comment of src/ui/plantPanel.ts        */
+/* ------------------------------------------------------------------ */
+
+.rs-plant {
+  display: flex;
+  align-items: stretch;
+  gap: 12px;
+  padding: 6px 12px;
+}
+
+.rs-plant__title {
+  align-self: center;
+  margin: 0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--rs-dim-phosphor);
+  white-space: nowrap;
+}
+
+/* Hazard_Banner: phosphor when clear, hazard red when the cycle violates the invariant. */
+.rs-plant__banner {
+  /* Wide enough that the consequence sentence wraps to ~3 lines at 1280px; grows the row if not. */
+  flex: 1 1 560px;
+  min-width: 0;
+  max-width: 680px;
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 4px 12px;
+  color: var(--rs-phosphor);
+  background-color: var(--rs-crt-glass);
+  border: 1px solid var(--rs-dim-phosphor);
+  border-radius: 2px;
+  /* Text wraps and the row grows; nothing is clipped. */
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.rs-plant__banner--clear {
+  color: var(--rs-phosphor);
+  border-color: var(--rs-dim-phosphor);
+}
+
+.rs-plant__banner--danger {
+  color: var(--rs-fault);
+  border-color: var(--rs-fault);
+  box-shadow:
+    inset 0 0 0 1px var(--rs-fault),
+    0 0 8px rgba(255, 59, 48, 0.45);
+  /* Diagonal hazard striping along the top edge, red on glass. */
+  background-image: repeating-linear-gradient(
+    -45deg,
+    var(--rs-fault) 0,
+    var(--rs-fault) 6px,
+    var(--rs-crt-glass) 6px,
+    var(--rs-crt-glass) 12px
+  );
+  background-size: 100% 4px;
+  background-repeat: no-repeat;
+  background-position: top left;
+}
+
+/* The heading colour is also set inline from the engine-derived banner content. */
+.rs-plant__banner-heading {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.rs-plant__banner-detail {
+  min-width: 0;
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.02em;
+  line-height: 1.25;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.rs-plant__banner-detail:empty {
+  display: none;
+}
+
+.rs-plant__list {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rs-plant__row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--rs-dim-phosphor);
+  background-color: var(--rs-crt-glass);
+  border: 1px solid var(--rs-bezel-dark);
+  border-radius: 2px;
+  box-shadow: inset 0 1px 3px var(--rs-edge-lo);
+}
+
+/* Pilot lamp (decorative; the state word carries the meaning, Req 5.9). */
+.rs-plant__lamp {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background-color: var(--rs-bezel-dark);
+  border: 1px solid var(--rs-dim-phosphor);
+}
+
+.rs-plant__name {
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.rs-plant__state {
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+
+.rs-plant__row--on {
+  color: var(--rs-phosphor);
+}
+.rs-plant__row--on .rs-plant__lamp {
+  background-color: var(--rs-phosphor);
+  border-color: var(--rs-phosphor);
+  box-shadow: var(--rs-glow);
+}
+
+/* Danger state: red lamp plus the text "DANGER: ..." (never colour alone, Req 5.9). */
+.rs-plant__row--danger {
+  color: var(--rs-fault);
+  border-color: var(--rs-fault);
+}
+.rs-plant__row--danger .rs-plant__lamp {
+  background-color: var(--rs-fault);
+  border-color: var(--rs-fault);
+  box-shadow: 0 0 6px var(--rs-fault);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .rs-plant__banner--danger .rs-plant__banner-heading {
+    animation: rs-danger-pulse 1.2s steps(2, end) infinite;
+  }
+}
+
+@keyframes rs-danger-pulse {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.55;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Ladder_Panel (left): scrolls vertically inside its own region       */
+/* ------------------------------------------------------------------ */
+
+.rs-ladder {
+  position: relative;
+  overflow-x: auto;
+  overflow-y: auto;
+  padding: 8px;
+  background-color: var(--rs-crt-glass);
+  box-shadow:
+    inset 0 0 0 2px var(--rs-bezel-dark),
+    inset 0 0 18px var(--rs-edge-lo);
+  scrollbar-color: var(--rs-dim-phosphor) var(--rs-bezel-dark);
+}
+
+.rs-ladder__heading {
+  margin: 0 0 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--rs-dim-phosphor);
+}
+
+/* Positioning context for the tooltip, sized by the canvas's inline CSS size. */
+.rs-ladder__canvas-wrap,
+.rs-ladder__stage {
+  position: relative;
+  display: inline-block;
+  max-width: none;
+}
+
+.rs-ladder__canvas {
+  display: block;
+  /* Width and height are set inline by prepareLadderCanvas (layout size in CSS pixels). */
+  background-color: var(--rs-crt-glass);
+}
+
+.rs-ladder__tooltip {
+  position: absolute;
+  z-index: 5;
+  max-width: 320px;
+  padding: 5px 8px;
+  font-size: 12px;
+  line-height: 1.3;
+  color: var(--rs-phosphor);
+  background-color: var(--rs-bezel-dark);
+  border: 1px solid var(--rs-phosphor);
+  border-radius: 2px;
+  box-shadow: 0 2px 6px var(--rs-edge-lo);
+  pointer-events: none;
+  white-space: normal;
+}
+
+.rs-ladder__fallback,
+.rs-crt__fallback {
+  margin: 0;
+  padding: 12px;
+  color: var(--rs-warning);
+  border: 1px dashed var(--rs-warning);
+}
+
+/* ------------------------------------------------------------------ */
+/* CRT_Panel (right): recessed glass, scanlines, scrubber              */
+/* ------------------------------------------------------------------ */
+
+.rs-crt {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+}
+
+.rs-crt__heading {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--rs-dim-phosphor);
+}
+
+.rs-crt__screen {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  background-color: var(--rs-crt-glass);
+  background-image: radial-gradient(
+    ellipse at center,
+    rgba(57, 255, 20, 0.07) 0,
+    rgba(6, 17, 10, 0) 70%
+  );
+  border: 2px solid var(--rs-bezel-dark);
+  border-radius: 14px / 12px;
+  /* Recessed tube: dark inner rim, soft glow, bezel lip. */
+  box-shadow:
+    inset 0 0 28px rgba(0, 0, 0, 0.85),
+    inset 0 0 3px var(--rs-dim-phosphor),
+    0 0 0 1px var(--rs-edge-lo),
+    0 1px 0 var(--rs-edge-hi);
+}
+
+.rs-crt__canvas {
+  /* Absolute fill: the canvas backing store must never size its own container. */
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+  background-color: transparent;
+}
+
+/* Scanline overlay in CSS as well, so the glass looks right even before the first canvas frame. */
+.rs-crt__screen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: repeating-linear-gradient(
+    0deg,
+    rgba(0, 0, 0, 0.12) 0,
+    rgba(0, 0, 0, 0.12) 1px,
+    rgba(0, 0, 0, 0) 1px,
+    rgba(0, 0, 0, 0) 3px
+  );
+}
+
+/* Cycle_Scrubber: step / play buttons, "T = t / N" readout, range slider. */
+.rs-scrubber {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 8px;
+  padding: 6px 8px;
+  background-color: var(--rs-bezel-dark);
+  border: 1px solid var(--rs-edge-lo);
+  border-radius: 2px;
+  box-shadow: inset 0 1px 0 var(--rs-edge-hi);
+}
+
+.rs-scrubber__controls {
+  display: flex;
+  gap: 4px;
+  flex: none;
+}
+
+.rs-scrubber__button {
+  min-width: 34px;
+  padding: 4px 8px;
+}
+
+.rs-scrubber__readout {
+  flex: none;
+  min-width: 9ch;
+  padding: 3px 8px;
+  text-align: center;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--rs-phosphor);
+  text-shadow: var(--rs-glow);
+  background-color: var(--rs-crt-glass);
+  border: 1px solid var(--rs-dim-phosphor);
+  border-radius: 2px;
+  box-shadow: inset 0 1px 3px var(--rs-edge-lo);
+  font-variant-numeric: tabular-nums;
+}
+
+.rs-scrubber__slider,
+.rs-scrubber input[type='range'] {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 22px;
+  margin: 0;
+  background: transparent;
+  accent-color: var(--rs-phosphor);
+  cursor: pointer;
+}
+
+/* Custom range track and thumb (WebKit/Blink). */
+.rs-scrubber input[type='range']::-webkit-slider-runnable-track {
+  height: 4px;
+  background: var(--rs-dim-phosphor);
+  border-radius: 2px;
+}
+.rs-scrubber input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 20px;
+  margin-top: -8px;
+  background: var(--rs-bezel-light);
+  border: 1px solid var(--rs-phosphor);
+  border-radius: 2px;
+  box-shadow: var(--rs-glow);
+}
+/* Gecko. */
+.rs-scrubber input[type='range']::-moz-range-track {
+  height: 4px;
+  background: var(--rs-dim-phosphor);
+  border-radius: 2px;
+}
+.rs-scrubber input[type='range']::-moz-range-thumb {
+  width: 10px;
+  height: 18px;
+  background: var(--rs-bezel-light);
+  border: 1px solid var(--rs-phosphor);
+  border-radius: 2px;
+  box-shadow: var(--rs-glow);
+}
+
+/* ------------------------------------------------------------------ */
+/* Diagnostic_Strip (bottom): BFS | blame | proof delta | fuzz         */
+/* DOM contract: see the header comment of src/ui/diagnosticStrip.ts   */
+/* ------------------------------------------------------------------ */
+
+.rs-diag {
+  display: flex;
+  gap: var(--rs-gap);
+  padding: 8px;
+  overflow: hidden;
+}
+
+/* The Proof_Delta_Banner is `hidden` while FAULTY; the other panels then share the width. */
+.rs-diag__panel {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  /* Lists scroll inside the panel instead of being cut at the strip edge. */
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 6px 10px;
+  color: var(--rs-phosphor);
+  background-color: var(--rs-crt-glass);
+  border: 1px solid var(--rs-dim-phosphor);
+  border-radius: 2px;
+  box-shadow: inset 0 1px 3px var(--rs-edge-lo);
+  scrollbar-color: var(--rs-dim-phosphor) var(--rs-bezel-dark);
+}
+
+/* Blame_Readout gets the largest share of the strip; Proof_Delta is next, then BFS and fuzz. */
+.rs-diag__blame {
+  flex-grow: 2.4;
+}
+.rs-diag__delta {
+  flex-grow: 1.4;
+}
+
+@media (max-width: 1279px) {
+  .rs-diag {
+    flex-direction: column;
+  }
+  .rs-diag__panel {
+    flex: 0 0 auto;
+    max-height: 220px;
+  }
+}
+
+.rs-diag__label {
+  margin: 0 0 3px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--rs-dim-phosphor);
+}
+
+/* Verify and fuzz texts keep their newlines; the colour is also set inline from the engine. */
+.rs-diag__bfs-text,
+.rs-diag__fuzz-text {
+  font-size: 12px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.rs-diag__bfs-text--safe {
+  color: var(--rs-phosphor);
+}
+.rs-diag__bfs-text--bounded {
+  color: var(--rs-warning);
+}
+.rs-diag__bfs-text--violation,
+.rs-diag__bfs-text--error,
+.rs-diag__fuzz-text--error {
+  color: var(--rs-fault);
+}
+.rs-diag__bfs-text--idle {
+  color: var(--rs-dim-phosphor);
+}
+.rs-diag__fuzz-text--unavailable {
+  color: var(--rs-warning);
+}
+
+/* Blame_Readout: red-bordered while the Selected_Cycle is a Violating_Cycle (Req 12.7). */
+.rs-diag__blame--active {
+  border-color: var(--rs-fault);
+  box-shadow:
+    inset 0 0 0 1px var(--rs-fault),
+    0 0 6px rgba(255, 59, 48, 0.35);
+}
+.rs-diag__blame-info,
+.rs-diag__blame-summary {
+  margin: 0 0 4px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.rs-diag__blame-summary {
+  font-weight: 700;
+}
+.rs-diag__blame--active .rs-diag__blame-summary {
+  color: var(--rs-fault);
+}
+.rs-diag__blame-lines {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 12px;
+}
+.rs-diag__blame-line {
+  overflow-wrap: anywhere;
+}
+
+/* Proof_Delta_Banner: FIX HOLDS (phosphor) / FIX FAILS (fault red). */
+.rs-diag__delta--holds {
+  border-color: var(--rs-phosphor);
+}
+.rs-diag__delta--fails {
+  border-color: var(--rs-fault);
+  box-shadow:
+    inset 0 0 0 1px var(--rs-fault),
+    0 0 6px rgba(255, 59, 48, 0.35);
+}
+.rs-diag__delta-heading {
+  display: inline-block;
+  margin: 0 8px 3px 0;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+}
+.rs-diag__delta--holds .rs-diag__delta-heading {
+  text-shadow: var(--rs-glow);
+}
+.rs-diag__delta-bound {
+  font-size: 11px;
+  color: var(--rs-warning);
+}
+.rs-diag__delta-row,
+.rs-diag__delta-replay {
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.rs-diag__delta-row--faulty {
+  color: var(--rs-warning);
+}
+.rs-diag__delta-replay {
+  color: var(--rs-dim-phosphor);
+}
+
+/* ------------------------------------------------------------------ */
+/* Utilities                                                           */
+/* ------------------------------------------------------------------ */
+
+/* Visually hidden, still exposed to assistive tech (ladder summary, Req 7.11). */
+.rs-visually-hidden,
+.rs-ladder__summary {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
