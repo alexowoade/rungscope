@@ -112,7 +112,7 @@ step is followed immediately by the property and unit tests that lock it in.
     - **Property 16: Non-violating replay text names the invariant and length**
     - **Validates: Requirements 12.5**
 
-- [ ] 8. Session_Controller — fuzz protocol command handling
+- [x] 8. Session_Controller — fuzz protocol command handling
   - [x] 8.1 Add `FUZZ_SEED`, `buildFuzzRequest`, `BEGIN_FUZZ`, `FUZZ_RESULT`, `FUZZ_FAILURE`, and `FUZZ_TICK` to `src/ui/session.ts`
     - `buildFuzzRequest` returns `{ program, invariant, config: { seed: 42, runs: DEFAULT_FUZZ_RUNS, maxLen: DEFAULT_FUZZ_MAX_LEN } }`; `BEGIN_FUZZ` sets `fuzzTelemetry.status` to `RUNNING` with the given `requestId`/`nowMs`; `FUZZ_RESULT`/`FUZZ_FAILURE` whose `requestId` is not the current one are no-ops; a `FuzzErrorResult` records its validation errors
     - _Requirements: 14.4, 14.5, 14.8, 14.10, 15.2, 15.4, 15.9_
@@ -122,119 +122,119 @@ step is followed immediately by the property and unit tests that lock it in.
   - [x] 8.3 Write property test for stale-response discarding
     - **Property 21: Stale fuzz responses are discarded**
     - **Validates: Requirements 14.5**
-  - [ ] 8.4 Write property test for fuzz error surfacing
+  - [x] 8.4 Write property test for fuzz error surfacing
     - **Property 22: Fuzz error surfaces set ERROR and show the error content**
     - **Validates: Requirements 14.8, 14.10**
-  - [ ] 8.5 Write property test for telemetry fields per outcome
+  - [x] 8.5 Write property test for telemetry fields per outcome
     - **Property 24: Fuzz result stores the correct telemetry fields per outcome**
     - **Validates: Requirements 15.2, 15.4**
-  - [ ] 8.6 Write property test for elapsed-time computation
+  - [x] 8.6 Write property test for elapsed-time computation
     - **Property 26: Elapsed fuzz time is two clock readings apart**
     - **Validates: Requirements 15.9**
 
-- [ ] 9. Checkpoint - Ensure all tests pass
+- [x] 9. Checkpoint - Ensure all tests pass
   - Ensure all tests pass, ask the user if questions arise.
 
-- [ ] 10. Session_Controller — Bezel/Digest/Diagnostic/Fuzz-readout/Export selectors
-  - [ ] 10.1 Add pure derived-state selectors to `src/ui/session.ts`
+- [x] 10. Session_Controller — Bezel/Digest/Diagnostic/Fuzz-readout/Export selectors
+  - [x] 10.1 Add pure derived-state selectors to `src/ui/session.ts`
     - `bezelText(preset, variant)`, `digestBadgeText(program, variant)`, `isFuzzButtonDisabled(status)`, `fuzzTelemetryText(telemetry)`, `isExportDisabled(state)`, `diagnosticSummary(receipt)`
     - _Requirements: 2.9, 3.1, 3.2, 3.3, 3.4, 4.2, 4.3, 14.7, 15.1, 15.3, 15.5, 15.6, 17.2_
-  - [ ] 10.2 Write property test for bezel text
+  - [x] 10.2 Write property test for bezel text
     - **Property 4: Bezel text matches the active preset's metadata**
     - **Validates: Requirements 2.9**
-  - [ ] 10.3 Write property test for the digest badge
+  - [x] 10.3 Write property test for the digest badge
     - **Property 5: Digest badge always reflects the active program**
     - **Validates: Requirements 3.1, 3.2, 3.3, 3.4**
-  - [ ] 10.4 Write property test for the diagnostic strip formatter
+  - [x] 10.4 Write property test for the diagnostic strip formatter
     - **Property 7: Diagnostic strip formatter faithfully reports a receipt**
     - **Validates: Requirements 4.2, 4.3**
-  - [ ] 10.5 Write property test for fuzz button enablement and telemetry text
+  - [x] 10.5 Write property test for fuzz button enablement and telemetry text
     - **Property 23: Fuzz button enablement and telemetry readout formatter**
     - **Validates: Requirements 14.7, 15.1, 15.3, 15.5, 15.6**
-  - [ ] 10.6 Write property test for fuzz telemetry determinism using the real `fuzzProgram` with a fixed seed
+  - [x] 10.6 Write property test for fuzz telemetry determinism using the real `fuzzProgram` with a fixed seed
     - **Property 25: Fuzz telemetry determinism**
     - **Validates: Requirements 15.8**
 
-- [ ] 11. Session_Controller — thin stateful wrapper class
-  - [ ] 11.1 Add the `SessionController` class to `src/ui/session.ts`
+- [x] 11. Session_Controller — thin stateful wrapper class
+  - [x] 11.1 Add the `SessionController` class to `src/ui/session.ts`
     - `getState`, `subscribe`, `dispatch` (delegating to `applySessionCommand`), `buildFuzzRequest`
     - _Requirements: 19.1_
-  - [ ] 11.2 Write a unit test for `SessionController` wiring in `tests/ui/session.test.ts`
+  - [x] 11.2 Write a unit test for `SessionController` wiring in `tests/ui/session.test.ts`
     - Subscribers are notified after `dispatch`; `dispatch` results equal calling `applySessionCommand` directly
     - _Requirements: 19.1_
 
-- [ ] 12. Checkpoint - Ensure all tests pass
+- [x] 12. Checkpoint - Ensure all tests pass
   - Ensure all tests pass, ask the user if questions arise.
 
-- [ ] 13. Timeline_Controller
-  - [ ] 13.1 Create `src/ui/timeline.ts` with `TimelineState`, `TimelineCommand`, `createTimelineState`, `applyTimelineCommand`, and `scrubColumnFromX`
+- [x] 13. Timeline_Controller
+  - [x] 13.1 Create `src/ui/timeline.ts` with `TimelineState`, `TimelineCommand`, `createTimelineState`, `applyTimelineCommand`, and `scrubColumnFromX`
     - `PLAYBACK_PERIOD_MS = 250`; commands `REPLACE`, `STEP_FORWARD`, `STEP_BACK`, `PLAY`, `PAUSE`, `SCRUB`, `TICK`
     - _Requirements: 10.2, 10.3, 10.4, 10.5, 10.6, 10.7, 10.8, 10.9, 10.10, 10.11, 10.15, 10.16, 10.17, 10.18_
-  - [ ] 13.2 Write property test for the bounds invariant
+  - [x] 13.2 Write property test for the bounds invariant
     - **Property 46: Timeline bounds invariant**
     - **Validates: Requirements 10.2**
-  - [ ] 13.3 Write property test for the step round-trip
+  - [x] 13.3 Write property test for the step round-trip
     - **Property 47: Step round-trip**
     - **Validates: Requirements 10.17**
-  - [ ] 13.4 Write property test for discrete command semantics
+  - [x] 13.4 Write property test for discrete command semantics
     - **Property 48: Discrete command semantics**
     - **Validates: Requirements 10.3, 10.4, 10.5, 10.6, 10.7, 10.10, 10.15**
-  - [ ] 13.5 Write property test for tick advancement
+  - [x] 13.5 Write property test for tick advancement
     - **Property 49: Tick advances deterministically and stops at the end**
     - **Validates: Requirements 10.8, 10.9**
-  - [ ] 13.6 Write property test for the click-to-scrub coordinate formula
+  - [x] 13.6 Write property test for the click-to-scrub coordinate formula
     - **Property 50: Click-to-scrub coordinate formula**
     - **Validates: Requirements 10.11**
-  - [ ] 13.7 Write property test for timeline replacement
+  - [x] 13.7 Write property test for timeline replacement
     - **Property 51: Timeline replacement resets cycle and playing**
     - **Validates: Requirements 10.16**
-  - [ ] 13.8 Add the `TimelineController` class to `src/ui/timeline.ts`
+  - [x] 13.8 Add the `TimelineController` class to `src/ui/timeline.ts`
     - `getState`, `subscribe`, `dispatch` (delegating to `applyTimelineCommand`)
     - _Requirements: 19.2_
-  - [ ] 13.9 Write a unit test for `TimelineController` wiring in `tests/ui/timeline.test.ts`
+  - [x] 13.9 Write a unit test for `TimelineController` wiring in `tests/ui/timeline.test.ts`
     - _Requirements: 19.2_
 
-- [ ] 14. plantMapping.ts — Plant_Mapping
-  - [ ] 14.1 Create `src/ui/plantMapping.ts` with `PLANT_MAPPINGS`, `plantLabelFor`, `plantIndicatorStates`, `isViolatingCycle`, and a Hazard_Banner text helper
+- [x] 14. plantMapping.ts — Plant_Mapping
+  - [x] 14.1 Create `src/ui/plantMapping.ts` with `PLANT_MAPPINGS`, `plantLabelFor`, `plantIndicatorStates`, `isViolatingCycle`, and a Hazard_Banner text helper
     - One mapping per Preset id naming "Safety Gate"/"Conveyor Motor" (conveyor), "Over-Temp Sensor"/"Heater"/"Flow Valve" (thermal), "E-Stop" and a motor indicator (e-stop), covering every tag of `invariantTagRefs(preset.invariant)`
     - _Requirements: 5.1, 5.2, 5.3, 5.4, 5.6, 5.9_
-  - [ ] 14.2 Write a unit test asserting required indicator names and `invariantTagRefs` coverage for each Preset
+  - [x] 14.2 Write a unit test asserting required indicator names and `invariantTagRefs` coverage for each Preset
     - _Requirements: 5.2, 5.3_
-  - [ ] 14.3 Write property test for the plant indicator formatter
+  - [x] 14.3 Write property test for the plant indicator formatter
     - **Property 27: Plant indicator formatter reflects state and conveys it as text**
     - **Validates: Requirements 5.1, 5.4, 5.6, 5.9**
-  - [ ] 14.4 Write property test for danger-iff-violation
+  - [x] 14.4 Write property test for danger-iff-violation
     - **Property 28: Danger-iff-violation**
     - **Validates: Requirements 5.5, 5.6, 5.7, 5.8**
 
-- [ ] 15. plainEnglish.ts — Plain_English_Describer
-  - [ ] 15.1 Create `src/ui/plainEnglish.ts` with `describeContact`, `describeOutput`, `tagLabel`, `timerStatusLabel`, and `describeTooltip`
+- [x] 15. plainEnglish.ts — Plain_English_Describer
+  - [x] 15.1 Create `src/ui/plainEnglish.ts` with `describeContact`, `describeOutput`, `tagLabel`, `timerStatusLabel`, and `describeTooltip`
     - _Requirements: 8.1, 8.2, 8.3, 8.4_
-  - [ ] 15.2 Write property test for describer correctness, totality, and determinism
+  - [x] 15.2 Write property test for describer correctness, totality, and determinism
     - **Property 40: Plain_English_Describer correctness, totality, and determinism**
     - **Validates: Requirements 8.1, 8.2, 8.3, 8.6**
-  - [ ] 15.3 Write property test for tooltip assembly
+  - [x] 15.3 Write property test for tooltip assembly
     - **Property 41: Tooltip content assembly**
     - **Validates: Requirements 8.4**
-  - [ ] 15.4 Write unit tests covering all six opcodes (`XIC`, `XIO`, `OTE`, `OTL`, `OTU`, `TON`) and all three Timer status bits (`EN`, `TT`, `DN`)
+  - [x] 15.4 Write unit tests covering all six opcodes (`XIC`, `XIO`, `OTE`, `OTL`, `OTU`, `TON`) and all three Timer status bits (`EN`, `TT`, `DN`)
     - _Requirements: 19.6_
 
-- [ ] 16. Checkpoint - Ensure all tests pass
+- [x] 16. Checkpoint - Ensure all tests pass
   - Ensure all tests pass, ask the user if questions arise.
 
 - [ ] 17. ladderLayout.ts — Ladder_Layout
-  - [ ] 17.1 Create `src/ui/ladderLayout.ts` with `SymbolBox`, `WireSegment`, `RungGeometry`, `LadderLayout`, `computeLadderLayout`, `mnemonicFor`, and a `timerBoxText` helper
+  - [x] 17.1 Create `src/ui/ladderLayout.ts` with `SymbolBox`, `WireSegment`, `RungGeometry`, `LadderLayout`, `computeLadderLayout`, `mnemonicFor`, and a `timerBoxText` helper
     - _Requirements: 6.1, 6.2, 6.3, 6.4, 6.5, 6.6, 6.7, 6.8, 6.9, 6.10, 7.7_
-  - [ ] 17.2 Write property test for layout ordering
+  - [x] 17.2 Write property test for layout ordering
     - **Property 29: Ladder layout ordering**
     - **Validates: Requirements 6.1, 6.2, 6.3**
-  - [ ] 17.3 Write property test for mnemonic and TON ACC/PRE text
+  - [x] 17.3 Write property test for mnemonic and TON ACC/PRE text
     - **Property 30: Mnemonic and TON ACC/PRE text correctness**
     - **Validates: Requirements 6.4, 6.5, 7.7**
-  - [ ] 17.4 Write property test for required labels
+  - [x] 17.4 Write property test for required labels
     - **Property 31: Every symbol and rung header carries required labels**
     - **Validates: Requirements 6.6, 6.7**
-  - [ ] 17.5 Write property test for completeness and non-overlap
+  - [x] 17.5 Write property test for completeness and non-overlap
     - **Property 32: Ladder layout completeness and non-overlap**
     - **Validates: Requirements 6.8**
   - [ ] 17.6 Write property test for contact order against real `RungTraceEntry` values from the three Presets plus generated Programs
@@ -245,18 +245,18 @@ step is followed immediately by the property and unit tests that lock it in.
     - **Validates: Requirements 6.10**
 
 - [ ] 18. waveformLayout.ts — Waveform_Layout
-  - [ ] 18.1 Create `src/crt/waveformLayout.ts` with `Channel`, `WaveformLayout`, `computeWaveformLayout`, `playheadX`, `firstViolatingCycle`, `faultCursorX`, and `columnWidthFor`
+  - [x] 18.1 Create `src/crt/waveformLayout.ts` with `Channel`, `WaveformLayout`, `computeWaveformLayout`, `playheadX`, `firstViolatingCycle`, `faultCursorX`, and `columnWidthFor`
     - _Requirements: 9.4, 9.5, 9.6, 9.9, 9.10, 9.13, 9.14, 9.15_
-  - [ ] 18.2 Write property test for channel order and value sourcing
+  - [x] 18.2 Write property test for channel order and value sourcing
     - **Property 42: Waveform channel order and value sourcing**
     - **Validates: Requirements 9.4, 9.6**
-  - [ ] 18.3 Write property test for polyline shape and bounds
+  - [x] 18.3 Write property test for polyline shape and bounds
     - **Property 43: Waveform polyline shape and bounds**
     - **Validates: Requirements 9.5, 9.13**
-  - [ ] 18.4 Write property test for playhead and fault cursor positions
+  - [x] 18.4 Write property test for playhead and fault cursor positions
     - **Property 44: Playhead and fault cursor column positions**
     - **Validates: Requirements 9.9, 9.10**
-  - [ ] 18.5 Write property test for column width fit over N=0..15
+  - [x] 18.5 Write property test for column width fit over N=0..15
     - **Property 45: Column width fits the plot for every timeline length up to 15**
     - **Validates: Requirements 9.15**
   - [ ] 18.6 Write property test for `computeWaveformLayout` determinism
