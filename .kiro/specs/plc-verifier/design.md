@@ -645,7 +645,9 @@ As declared in the interfaces above. `boundHit` is `NONE` for `SAFE`/`VIOLATION`
 
 ### Property 44: Receipt is complete and consistent
 
-*For all* completed verification runs, the Verification_Receipt contains every required field, `counterexampleLength` is 0 exactly when no violation exists, `depthReached` equals the greatest Depth discovered, `circuitDigest` equals the digest `stepScanCycle` returns for the same Program, and `boundHit` is `NONE` whenever the verdict is `SAFE` or `VIOLATION`.
+*For all* completed verification runs, the Verification_Receipt contains every required field, `counterexampleLength` equals the length of the returned trace, `depthReached` equals the greatest Depth discovered, `circuitDigest` equals the digest `stepScanCycle` returns for the same Program, and `boundHit` is `NONE` whenever the verdict is `SAFE` or `VIOLATION`.
+
+The verdict determines the counterexample as follows. `SAFE` and `BOUNDED_SAFE` have no counterexample: the trace is empty and `counterexampleLength` is 0. A `VIOLATION` found in a later state has a trace of length at least 1. A `VIOLATION` in the initial state itself has verdict `VIOLATION` with an empty trace (`counterexampleLength` 0, `depthReached` 0). A length of 0 therefore does not by itself mean the Program is safe, so the verdict is the authority on whether a violation exists.
 
 **Validates: Requirements 11.1, 11.2, 11.3, 11.5**
 

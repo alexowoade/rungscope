@@ -121,6 +121,24 @@ describe.each(PRESET_REGISTRY.map((preset) => [preset.meta.id, preset] as const)
   },
 );
 
+describe('preset violation depths', () => {
+  const lengthOf = (id: string): number => {
+    const preset = PRESET_REGISTRY.find((p) => p.meta.id === id);
+    if (preset === undefined) throw new Error(`Missing preset ${id}`);
+    return bfs(preset.faulty, preset.invariant).trace.length;
+  };
+
+  it('dual-coil-conveyor-hazard violates in a single scan (intra-scan overwrite)', () => {
+    expect(lengthOf('dual-coil-conveyor-hazard')).toBe(1);
+  });
+
+  it('thermal-interlock-race needs the 4 to 6 scan TON/valve/latch sequence to violate', () => {
+    const length = lengthOf('thermal-interlock-race');
+    expect(length).toBeGreaterThanOrEqual(4);
+    expect(length).toBeLessThanOrEqual(6);
+  });
+});
+
 describe('Preset_Registry properties', () => {
   // Feature: plc-verifier, Property 48: For all Presets in the registry, both the faulty and fixed
   // Programs pass validation and declare the same set of input tags.

@@ -4,7 +4,7 @@
  * Each Preset pairs a faulty Program with a fixed Program that declares the same input tags,
  * plus one safety Invariant and descriptive metadata. The circuits use classic relay-ladder
  * idioms: start/stop seal-in rungs, guard and thermal interlocks, latched trips with reset
- * permissives, and TON start-warning delays.
+ * permissives, and TON start-warning and purge/preheat delays.
  *
  * Every rung id that carries the fault exists in both versions with different content, so the
  * faulty Program's Blame_Report names a rung that differs between the two (Req 13.11).
@@ -175,29 +175,42 @@ const conveyorInvariant: Invariant = implies(not(ref('Guard_Closed')), not(ref('
 // ---------------------------------------------------------------------------
 //
 // Process heater with a start/stop seal-in and a latched thermal trip that needs a manual
-// reset once the over-temperature switch clears.
+// reset once the over-temperature switch clears. Heater start-up is a discrete sequence:
 //
-// Fault: the heater output rung sits above the trip-latch rung, so in the scan where
-// Over_Temp first closes the heater rung still reads last scan's Thermal_Trip = 0 and
-// energizes the heater contactor alongside the over-temperature condition.
+//   scan 1      Start_PB seals in Heat_Seal and starts Purge_TMR (3 scans).
+//   scan 3      Purge_TMR.DN opens Flow_Valve, which starts Preheat_TMR (3 scans).
+//   scan 5      Preheat_TMR.DN latches Heater ON (OTL).
 //
-// Fix: the trip latch and reset rungs move above the heater rung, and the heater rung also
-// carries the raw Over_Temp contact in series as a direct interlock.
+// Fault: the heater latch rung and its trip-unlatch rung both sit above the trip-latch rung,
+// so in the scan where Over_Temp first closes they still read last scan's Thermal_Trip = 0.
+// The heater latch is also not interlocked against Over_Temp. Once the valve-open and preheat
+// sequence completes, a closed Over_Temp in the same scan leaves the heater ON alongside the
+// over-temperature condition. The shortest violation therefore needs 5 scan cycles.
+//
+// Fix: the trip latch and reset rungs move above the sequence, the heater latch carries the raw
+// Over_Temp contact as a direct interlock, and the unlatch rung drops the heater on raw
+// Over_Temp, Thermal_Trip, or loss of Heat_Seal after the latch rung, so it wins the scan.
 
 const THERMAL_INPUTS = ['Start_PB', 'Stop_PB', 'Over_Temp', 'Trip_Reset'] as const;
+const THERMAL_BITS = ['Heat_Seal', 'Flow_Valve', 'Heater', 'Thermal_Trip'] as const;
+const THERMAL_TIMERS = [
+  { name: 'Purge_TMR', preset: 3 },
+  { name: 'Preheat_TMR', preset: 3 },
+] as const;
 
 const thermalFaulty: Program = {
   inputs: THERMAL_INPUTS,
-  bits: ['Heat_Seal', 'Heater', 'Thermal_Trip'],
-  timers: [],
+  bits: THERMAL_BITS,
+  timers: THERMAL_TIMERS,
   rungs: [
-    rung(
-      'heat_seal',
-      [branch([xic('Start_PB')], [xic('Heat_Seal')]), xio('Stop_PB'), xio('Thermal_Trip')],
-      [ote('Heat_Seal')],
-    ),
-    // FAULT: evaluated before trip_latch, so it reads a stale Thermal_Trip.
-    rung('heater_out', [xic('Heat_Seal'), xio('Thermal_Trip')], [ote('Heater')]),
+    rung('heat_seal', [branch([xic('Start_PB')], [xic('Heat_Seal')]), xio('Stop_PB')], [ote('Heat_Seal')]),
+    rung('purge_timer', [xic('Heat_Seal')], [ton('Purge_TMR')]),
+    rung('valve_open', [xic('Heat_Seal'), xicTimer('Purge_TMR', 'DN')], [ote('Flow_Valve')]),
+    rung('preheat_timer', [xic('Flow_Valve')], [ton('Preheat_TMR')]),
+    // FAULT: evaluated before trip_latch, so it reads a stale Thermal_Trip and has no Over_Temp interlock.
+    rung('heater_latch', [xicTimer('Preheat_TMR', 'DN'), xio('Thermal_Trip')], [otl('Heater')]),
+    // FAULT: also reads the stale Thermal_Trip, so the heater drops one scan too late.
+    rung('heater_unlatch', [branch([xic('Thermal_Trip')], [xio('Heat_Seal')])], [otu('Heater')]),
     rung('trip_latch', [xic('Over_Temp')], [otl('Thermal_Trip')]),
     rung('trip_reset', [xic('Trip_Reset'), xio('Over_Temp')], [otu('Thermal_Trip')]),
   ],
@@ -205,17 +218,26 @@ const thermalFaulty: Program = {
 
 const thermalFixed: Program = {
   inputs: THERMAL_INPUTS,
-  bits: ['Heat_Seal', 'Heater', 'Thermal_Trip'],
-  timers: [],
+  bits: THERMAL_BITS,
+  timers: THERMAL_TIMERS,
   rungs: [
     rung('trip_latch', [xic('Over_Temp')], [otl('Thermal_Trip')]),
     rung('trip_reset', [xic('Trip_Reset'), xio('Over_Temp')], [otu('Thermal_Trip')]),
+    rung('heat_seal', [branch([xic('Start_PB')], [xic('Heat_Seal')]), xio('Stop_PB')], [ote('Heat_Seal')]),
+    rung('purge_timer', [xic('Heat_Seal')], [ton('Purge_TMR')]),
+    rung('valve_open', [xic('Heat_Seal'), xicTimer('Purge_TMR', 'DN')], [ote('Flow_Valve')]),
+    rung('preheat_timer', [xic('Flow_Valve')], [ton('Preheat_TMR')]),
     rung(
-      'heat_seal',
-      [branch([xic('Start_PB')], [xic('Heat_Seal')]), xio('Stop_PB'), xio('Thermal_Trip')],
-      [ote('Heat_Seal')],
+      'heater_latch',
+      [xicTimer('Preheat_TMR', 'DN'), xio('Thermal_Trip'), xio('Over_Temp')],
+      [otl('Heater')],
     ),
-    rung('heater_out', [xic('Heat_Seal'), xio('Thermal_Trip'), xio('Over_Temp')], [ote('Heater')]),
+    // Last writer of Heater: raw Over_Temp drops the heater in the same scan.
+    rung(
+      'heater_unlatch',
+      [branch([xic('Over_Temp')], [xic('Thermal_Trip')], [xio('Heat_Seal')])],
+      [otu('Heater')],
+    ),
   ],
 };
 
@@ -307,11 +329,11 @@ export const PRESET_REGISTRY: readonly Preset[] = deepFreeze([
       id: 'thermal-interlock-race',
       title: 'Thermal Interlock Race',
       hazard:
-        'The heater output rung is scanned before the over-temperature trip latch, so it reads last scan\'s trip bit and stays energized during the scan in which the over-temperature switch closes.',
+        'After a seal-in, a 3-scan purge TON, an opened flow valve and a 3-scan preheat TON, the heater is latched ON by a rung scanned before the over-temperature trip latch. It reads last scan\'s trip bit and has no direct Over_Temp interlock.',
       consequence:
-        'The heater contactor is energized while the vessel is already over temperature, risking element burnout, fluid boiling, or a fire before the next scan drops it out.',
+        'Once the start-up sequence completes (5 scans), the latched heater stays energized in the scan where the vessel goes over temperature, risking element burnout, fluid boiling, or a fire before the stale trip bit drops it out.',
       fix:
-        'Move the trip latch and reset rungs above the heater rung and put the raw Over_Temp contact in series with the heater coil as a direct interlock.',
+        'Move the trip latch and reset rungs above the start-up sequence, add the raw Over_Temp contact to the heater latch rung, and unlatch the heater on raw Over_Temp after the latch rung.',
     },
     faulty: thermalFaulty,
     fixed: thermalFixed,
