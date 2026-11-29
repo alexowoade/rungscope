@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:power": "node scripts/build-power.mjs",
     "preview": "vite preview",
     "test": "vitest run"
   },

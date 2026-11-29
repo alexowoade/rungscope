@@ -1,0 +1,12 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "rungscope-verifier",
+  "version": "1.0.0",
+  "description": "Deterministic PLC ladder/IL safety verifier: bounded BFS model checking, causal blame, counterexample traces, and stuck-at sensor FMEA sweeps over a zero-install local MCP server.",
+  "author": {
+    "name": "Alex Adeyemi Owoade",
+    "url": "https://github.com/alexowoade/rungscope"
+  },
+  "license": "MIT",
+  "keywords": ["plc", "ladder-logic", "iec-61131-3", "fmea", "safety", "verifier", "rungscope"]
+}
