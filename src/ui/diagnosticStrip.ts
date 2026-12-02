@@ -11,13 +11,14 @@
  *   section#diagnostic-strip.rs-diag                         root; `role="region"`, aria-label
  *   ├─ div#bfs-summary.rs-diag__panel.rs-diag__bfs
  *   │    ├─ .rs-diag__label                                  "BFS VERIFICATION"
- *   │    └─ .rs-diag__bfs-text                               diagnosticSummary(...).text, or
- *   │         modifiers: --safe | --violation | --bounded    the verify error, or an idle text
- *   │                    | --error | --idle                  (colored from the summary color)
+ *   │    ├─ .rs-diag__bfs-text                               diagnosticSummary(...).text, or
+ *   │    │    modifiers: --safe | --violation | --bounded    the verify error, or an idle text
+ *   │    │               | --error | --idle                  (colored from the summary color)
+ *   │    └─ p.rs-diag__gloss                                 INVARIANT_GLOSS_TEXT
  *   ├─ div#blame-readout.rs-diag__panel.rs-diag__blame       data-active="true|false";
  *   │    │   modifier: rs-diag__blame--active (red border     red border while the Selected_Cycle
  *   │    │   while the Selected_Cycle is a Violating_Cycle)    is a Violating_Cycle (Req 12.7)
- *   │    ├─ .rs-diag__label                                  "CAUSAL BLAME"
+ *   │    ├─ .rs-diag__label                                  "CAUSAL BLAME" + span.rs-diag__label-gloss
  *   │    ├─ p.rs-diag__blame-info                            INFO text (Req 12.4, 12.5)
  *   │    ├─ p.rs-diag__blame-summary                         Blame_Report.summary (Req 12.1)
  *   │    └─ ul.rs-diag__blame-lines > li.rs-diag__blame-line one BlameEntry.sentence per entry
@@ -28,6 +29,7 @@
  *   │    │                                                   BOUNDED_SAFE only, Req 13.5)
  *   │    ├─ .rs-diag__delta-row.rs-diag__delta-row--faulty   verdict, digest, states, depth, cex
  *   │    ├─ .rs-diag__delta-row.rs-diag__delta-row--fixed
+ *   │    ├─ p.rs-diag__gloss                                 COUNTEREXAMPLE_GLOSS_TEXT
  *   │    └─ .rs-diag__delta-replay                           replay outcome text
  *   ├─ div#fuzz-readout.rs-diag__panel.rs-diag__fuzz         data-status = IDLE | RUNNING | ...
  *   │    ├─ .rs-diag__label                                  "ADVERSARIAL FUZZ"
@@ -54,6 +56,11 @@ import type { Preset } from "../presets/index";
 import { DEFAULT_BOUNDS, runFmeaSweep } from "../verifier/index";
 import type { CounterexampleTrace, FmeaResult, Invariant } from "../verifier/index";
 import { PALETTE } from "./palette";
+import {
+  CAUSAL_BLAME_GLOSS_TEXT,
+  COUNTEREXAMPLE_GLOSS_TEXT,
+  INVARIANT_GLOSS_TEXT,
+} from "./glossary";
 import { proofDeltaHeading } from "./proofDelta";
 import type { ProofDelta, VariantSummary } from "./proofDelta";
 import {
@@ -202,7 +209,7 @@ function renderBfs(
     text.textContent = BFS_IDLE_TEXT;
     text.classList.add("rs-diag__bfs-text--idle");
   }
-  host.replaceChildren(label, text);
+  host.replaceChildren(label, text, el(doc, "p", "rs-diag__gloss rs-gloss", INVARIANT_GLOSS_TEXT));
 }
 
 // ---------------------------------------------------------------------------
@@ -217,6 +224,7 @@ function renderBlame(
 ): void {
   const readout: BlameReadout = selectBlameReadout(view.session, view.registry);
   const label = el(doc, "div", "rs-diag__label", "CAUSAL BLAME");
+  label.append(el(doc, "span", "rs-diag__label-gloss rs-gloss", CAUSAL_BLAME_GLOSS_TEXT));
   const children: HTMLElement[] = [label];
 
   if (readout.kind === "INFO") {
@@ -334,6 +342,7 @@ function renderDelta(
       "rs-diag__delta-row rs-diag__delta-row--fixed",
       variantRowText("FIXED", delta.fixed),
     ),
+    el(doc, "p", "rs-diag__gloss rs-gloss", COUNTEREXAMPLE_GLOSS_TEXT),
     el(doc, "div", "rs-diag__delta-replay", replayText(delta)),
   );
   host.replaceChildren(...children);

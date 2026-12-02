@@ -14,6 +14,12 @@
  * DOM contract (the design is silent on element ids/classes; src/style.css should target these)
  *
  *   <header id="rs-bezel" class="rs-bezel" data-testid="bezel" aria-label="Instrument bezel">
+ *     <div class="rs-bezel__top">                    top row: masthead left, status + export right
+ *       <div class="rs-bezel__masthead">
+ *         <h1 id="rs-app-title" class="rs-bezel__title" data-testid="app-title">RungScope</h1>
+ *         <p id="rs-app-tagline" class="rs-bezel__tagline" data-testid="app-tagline">APP_TAGLINE</p>
+ *       <div class="rs-bezel__group rs-bezel__group--status"> ... (see below)
+ *       <div class="rs-bezel__group rs-bezel__group--export"> ... (see below)
  *     <div class="rs-bezel__group rs-bezel__group--preset">
  *       <label class="rs-bezel__label" for="rs-preset-select">Preset</label>
  *       <select id="rs-preset-select" class="rs-bezel__select" data-testid="preset-select">
@@ -37,9 +43,12 @@
  *       <span id="rs-digest-badge" class="rs-bezel__digest" data-testid="digest-badge"
  *             data-variant="FAULTY|FIXED" role="note" title="<64-char digest>"
  *             aria-label="<64-char digest>"><12-char digest> FAULTY|FIXED</span>
- *     <p id="rs-hazard-text" class="rs-bezel__hazard" data-testid="hazard-text"
- *        data-variant="FAULTY|FIXED" aria-live="polite">
- *        <meta.hazard>[\n<meta.fix> while FIXED]</p>
+ *     <div class="rs-bezel__hazard-row">
+ *       <p id="rs-hazard-text" class="rs-bezel__hazard" data-testid="hazard-text"
+ *          data-variant="FAULTY|FIXED" aria-live="polite">
+ *          <meta.hazard>[\n<meta.fix> while FIXED]</p>
+ *       <p id="rs-hazard-gloss" class="rs-bezel__gloss rs-gloss" data-testid="bezel-gloss">
+ *          BEZEL_GLOSS_TEXT (meanings of "rung" and "scan"; inline after the hazard text)</p>
  *
  * Notes for CSS: `.rs-bezel__hazard` holds a newline between hazard and fix text and sets
  * `white-space: pre-line` inline; disabled controls carry the native `disabled` attribute, so
@@ -49,6 +58,7 @@
 
 import type { Preset } from '../presets/index';
 import { muteLabel } from './audioCue';
+import { APP_TAGLINE, APP_TITLE, BEZEL_GLOSS_TEXT } from './glossary';
 import {
   activeProgram,
   activeResultKey,
@@ -82,6 +92,9 @@ export const BEZEL_IDS = {
   resetButton: 'rs-reset-button',
   copyLink: 'rs-copy-link',
   shareFallback: 'rs-share-fallback',
+  title: 'rs-app-title',
+  tagline: 'rs-app-tagline',
+  hazardGloss: 'rs-hazard-gloss',
 } as const;
 
 export const COPY_LINK_LABEL = 'Copy Proof Link';
@@ -326,7 +339,41 @@ export function createBezel(options: BezelOptions): BezelPanel {
   hazardText.setAttribute('aria-live', 'polite');
   hazardText.style.whiteSpace = 'pre-line';
 
-  root.append(presetGroup, actionGroup, exportGroup, statusGroup, hazardText);
+  // Masthead: the title with the one-line plain-English subtitle under it. It shares the top row
+  // with the status and export groups (that row had free width on the left), so the title adds
+  // no bezel row at the Reference_Viewport.
+  const masthead = doc.createElement('div');
+  masthead.className = 'rs-bezel__masthead';
+  const title = el(doc, 'h1', {
+    id: BEZEL_IDS.title,
+    className: 'rs-bezel__title',
+    testId: 'app-title',
+  });
+  title.textContent = APP_TITLE;
+  const tagline = el(doc, 'p', {
+    id: BEZEL_IDS.tagline,
+    className: 'rs-bezel__tagline',
+    testId: 'app-tagline',
+  });
+  tagline.textContent = APP_TAGLINE;
+  masthead.append(title, tagline);
+  const topRow = doc.createElement('div');
+  topRow.className = 'rs-bezel__top';
+  topRow.append(masthead, statusGroup, exportGroup);
+
+  // The hazard text is the first prose that says "rung" and "scan"; their meanings follow it inline
+  // (same wrapper, so the gloss continues on the hazard's last line instead of adding a bezel row).
+  const hazardGloss = el(doc, 'p', {
+    id: BEZEL_IDS.hazardGloss,
+    className: 'rs-bezel__gloss rs-gloss',
+    testId: 'bezel-gloss',
+  });
+  hazardGloss.textContent = BEZEL_GLOSS_TEXT;
+  const hazardRow = doc.createElement('div');
+  hazardRow.className = 'rs-bezel__hazard-row';
+  hazardRow.append(hazardText, hazardGloss);
+
+  root.append(topRow, presetGroup, actionGroup, hazardRow);
 
   // Static availability (Requirements 14.9, 16.11).
   if (!audioAvailable) {
