@@ -631,7 +631,12 @@ export function mountInstrument(root: HTMLElement): void {
   const startupHash = typeof location === 'undefined' ? '' : location.hash;
   const shared = startupHash.startsWith(SHARE_HASH_PREFIX) ? decodeShareHash(startupHash) : undefined;
   if (shared !== undefined && shared.ok) {
-    session.dispatch({ type: 'LOAD_CIRCUIT', program: shared.program, invariant: shared.invariant });
+    session.dispatch({
+      type: 'LOAD_CIRCUIT',
+      program: shared.program,
+      invariant: shared.invariant,
+      ...(shared.presetId === undefined ? {} : { presetId: shared.presetId }),
+    });
   } else {
     session.dispatch({ type: 'RUN_VERIFY' });
     const first = shared?.errors[0];
@@ -719,7 +724,11 @@ export function mountInstrument(root: HTMLElement): void {
     const state = session.getState();
     const preset = registry[state.presetIndex];
     if (preset === undefined) return;
-    const hash = encodeShareHash(activeProgram(state, preset), activeInvariant(state, preset));
+    const hash = encodeShareHash(
+      activeProgram(state, preset),
+      activeInvariant(state, preset),
+      preset.meta.id,
+    );
     const url = `${location.origin}${location.pathname}${location.search}${hash}`;
     history.replaceState(null, '', hash);
     const clipboard = typeof navigator === 'undefined' ? undefined : navigator.clipboard;

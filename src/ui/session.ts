@@ -38,6 +38,7 @@ import {
   DEFAULT_FUZZ_RUNS,
   defaultClock,
   evaluateInvariant,
+  invariantTagRefs,
   renderInvariant,
   replayTrace,
   verifyProgramBFS,
@@ -180,6 +181,8 @@ export type SessionCommand =
       readonly type: "LOAD_CIRCUIT";
       readonly program: Program;
       readonly invariant: Invariant;
+      /** Optional `presetId` from the share link; without it the Preset is inferred. */
+      readonly presetId?: string;
     }
   | { readonly type: "SHARE_LINK_ERROR"; readonly message: string }
   | {
@@ -991,14 +994,78 @@ function applyResetEdits(
       };
 }
 
+/** Every tag name a Program declares: inputs, bits, and Timer names. */
+function declaredTags(program: Program): ReadonlySet<string> {
+  return new Set<string>([
+    ...program.inputs,
+    ...program.bits,
+    ...program.timers.map((t) => t.name),
+  ]);
+}
+
+/**
+ * The Preset a loaded Circuit belongs to, for the Preset_Selector, Plant_Mimic, mapping and
+ * hazard text. A well-formed `hint` naming a registry Preset wins. Otherwise each Preset is
+ * scored from the Circuit, compared lexicographically:
+ *   1. the Circuit's Invariant renders the same as the Preset's;
+ *   2. how many of the Preset Invariant's tags (e.g. `E_Stop`, `Motor`) the Circuit declares;
+ *   3. how many of the Preset's declared tags (both Variants) the Circuit declares.
+ * Ties keep `currentIndex` when it is among the best, else the first best in registry order.
+ * Returns `currentIndex` when no Preset shares any tag with the Circuit. Pure and deterministic.
+ */
+export function inferPresetIndex(
+  registry: readonly Preset[],
+  program: Program,
+  invariant: Invariant,
+  currentIndex: number,
+  hint?: string,
+): number {
+  if (hint !== undefined) {
+    const hinted = registry.findIndex((p) => p.meta.id === hint);
+    if (hinted >= 0) return hinted;
+  }
+  const circuitTags = declaredTags(program);
+  const invariantText = renderInvariant(invariant);
+  const scoreOf = (preset: Preset): readonly [number, number, number] => {
+    const invariantTags = invariantTagRefs(preset.invariant).map((ref) => ref.name);
+    const presetTags = new Set<string>([...declaredTags(preset.faulty), ...declaredTags(preset.fixed)]);
+    let shared = 0;
+    for (const tag of presetTags) if (circuitTags.has(tag)) shared += 1;
+    return [
+      renderInvariant(preset.invariant) === invariantText ? 1 : 0,
+      invariantTags.filter((tag) => circuitTags.has(tag)).length,
+      shared,
+    ];
+  };
+  const better = (a: readonly number[], b: readonly number[]): number => {
+    for (let i = 0; i < a.length; i += 1) {
+      const d = (a[i] ?? 0) - (b[i] ?? 0);
+      if (d !== 0) return d;
+    }
+    return 0;
+  };
+  const scores = registry.map(scoreOf);
+  let best: readonly number[] = [0, 0, 0];
+  for (const s of scores) if (better(s, best) > 0) best = s;
+  if (better(best, [0, 0, 0]) === 0) return currentIndex;
+  const current = scores[currentIndex];
+  if (current !== undefined && better(current, best) === 0) return currentIndex;
+  return scores.findIndex((s) => better(s, best) === 0);
+}
+
 /**
  * `LOAD_CIRCUIT` (share link): a Circuit equal to a Preset Variant selects that Preset and
- * Variant unmodified; anything else becomes an edited Circuit. Either way it is verified.
+ * Variant unmodified; anything else becomes an edited Circuit on the Preset named by the link's
+ * `presetId`, or inferred from the Circuit (`inferPresetIndex`). Either way it is verified.
  */
 function applyLoadCircuit(
   state: SessionState,
   registry: readonly Preset[],
-  command: { readonly program: Program; readonly invariant: Invariant },
+  command: {
+    readonly program: Program;
+    readonly invariant: Invariant;
+    readonly presetId?: string;
+  },
   options: SessionCommandOptions,
 ): SessionState {
   const digest = circuitDigest(command.program);
@@ -1023,8 +1090,28 @@ function applyLoadCircuit(
       );
     }
   }
+  const presetIndex = inferPresetIndex(
+    registry,
+    command.program,
+    command.invariant,
+    state.presetIndex,
+    command.presetId,
+  );
+  // A different Preset starts like SELECT_PRESET (FAULTY, no delta, no verify error) so nothing
+  // from the previous Preset leaks into the loaded Circuit's view.
+  const base: SessionState =
+    presetIndex === state.presetIndex
+      ? state
+      : {
+          presetIndex,
+          variant: "FAULTY",
+          activeTimeline: emptyTimeline("FAULTY"),
+          results: state.results,
+          lastFaultyFindings: state.lastFaultyFindings,
+          fuzzTelemetry: idleFuzzTelemetry(),
+        };
   return installAndVerify(
-    state,
+    base,
     registry,
     circuitOf(command.program, NO_BYPASS, command.invariant),
     options,

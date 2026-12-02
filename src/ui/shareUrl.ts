@@ -1,9 +1,13 @@
 /**
- * Share_Codec: `#rung=<unpadded base64url of the UTF-8 IL text>`.
+ * Share_Codec: `#rung=<unpadded base64url of the UTF-8 IL text>[&presetId=<Preset id>]`.
  *
  * Pure functions over strings. The only IL parser and serializer is `src/plc/iecIl.ts`; this
  * module adds the URL-safe transport. No DOM, no `location`, no clipboard, no network. The impure
  * steps (reading the hash, `history.replaceState`, clipboard) live in `app.ts`.
+ *
+ * `presetId` is optional and only a hint for which Preset (plant mimic, mapping, hazard text) the
+ * circuit belongs to; the circuit itself is always the `rung` value. Links without it (every link
+ * made before it existed) still decode, and the session infers the Preset from the circuit.
  *
  * Requirements: 9.1, 9.2, 9.3, 9.9
  */
@@ -13,13 +17,25 @@ import type { Invariant } from '../verifier';
 
 export const SHARE_HASH_PREFIX = '#rung=';
 
+/** Hash parameter carrying the Preset id hint. */
+export const SHARE_PRESET_PARAM = 'presetId';
+
+/** Shape of a Preset id (`meta.id`); anything else in the hash is ignored, never interpolated. */
+const PRESET_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
 export interface ShareDecodeError {
   readonly line: number;
   readonly message: string;
 }
 
 export type ShareDecodeResult =
-  | { readonly ok: true; readonly program: Program; readonly invariant: Invariant }
+  | {
+      readonly ok: true;
+      readonly program: Program;
+      readonly invariant: Invariant;
+      /** Present only when the link carries a well-formed `presetId`. */
+      readonly presetId?: string;
+    }
   | { readonly ok: false; readonly errors: readonly ShareDecodeError[] };
 
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
@@ -99,21 +115,33 @@ function utf8Decode(bytes: Uint8Array): string | undefined {
   return out;
 }
 
-/** `#rung=` + unpadded base64url of the UTF-8 IL text, INVARIANT header included (Req 9.1). */
-export function encodeShareHash(program: Program, invariant: Invariant): string {
-  return SHARE_HASH_PREFIX + base64urlEncode(utf8Encode(serializeCircuitToIl(program, invariant)));
+/**
+ * `#rung=` + unpadded base64url of the UTF-8 IL text, INVARIANT header included (Req 9.1),
+ * followed by `&presetId=<id>` when a well-formed `presetId` is given.
+ */
+export function encodeShareHash(program: Program, invariant: Invariant, presetId?: string): string {
+  const hash = SHARE_HASH_PREFIX + base64urlEncode(utf8Encode(serializeCircuitToIl(program, invariant)));
+  return presetId !== undefined && PRESET_ID_PATTERN.test(presetId)
+    ? `${hash}&${SHARE_PRESET_PARAM}=${presetId}`
+    : hash;
 }
 
-/** Decodes a hash string such as `#rung=...`. Never throws (Req 9.2, 9.7). */
+/** Decodes a hash string such as `#rung=...[&presetId=...]`. Never throws (Req 9.2, 9.7). */
 export function decodeShareHash(hash: string): ShareDecodeResult {
   const fail = (message: string): ShareDecodeResult => ({ ok: false, errors: [{ line: 1, message }] });
   const body = hash.startsWith('#') ? hash.slice(1) : hash;
-  const pair = body.split('&').find((part) => part.startsWith('rung='));
+  const parts = body.split('&');
+  const pair = parts.find((part) => part.startsWith('rung='));
   if (pair === undefined) return fail('Share link has no "rung=" value.');
   const bytes = base64urlDecode(pair.slice('rung='.length));
   if (bytes === undefined) return fail('Share link is not valid base64url.');
   const text = utf8Decode(bytes);
   if (text === undefined) return fail('Share link does not contain valid UTF-8 text.');
   const parsed = parseIlToCircuit(text);
-  return parsed.ok ? parsed : { ok: false, errors: parsed.errors };
+  if (!parsed.ok) return { ok: false, errors: parsed.errors };
+  const presetPrefix = `${SHARE_PRESET_PARAM}=`;
+  const presetId = parts.find((part) => part.startsWith(presetPrefix))?.slice(presetPrefix.length);
+  return presetId !== undefined && PRESET_ID_PATTERN.test(presetId)
+    ? { ok: true, program: parsed.program, invariant: parsed.invariant, presetId }
+    : { ok: true, program: parsed.program, invariant: parsed.invariant };
 }

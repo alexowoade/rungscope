@@ -70,7 +70,7 @@ npm install
 # Run local dev server
 npm run dev
 
-# Run full test suite (920 tests across 58 files, including property-based tests)
+# Run full test suite (933 tests across 59 files, including property-based tests)
 npm test
 
 # Type-check & build production static bundle (dist/)
